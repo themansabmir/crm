@@ -20,6 +20,8 @@ A lightweight internal CRM built with Next.js App Router, TypeScript, Tailwind C
 
 The seed operation creates one Super Admin only when the configured email is absent. The password is bcrypt hashed, and the account must change it on first login. Keep `.env.local` private and never commit it.
 
+If the local seed command cannot reach Atlas, the app also provides a one-time Postman bootstrap endpoint. Start the app after setting `BOOTSTRAP_TOKEN`, then send a `POST` request to `http://localhost:3000/api/bootstrap/<BOOTSTRAP_TOKEN>` with no headers or body. Copy the token from `.env.local`. The URL is a bearer secret; use it once and keep it private. The route refuses to create a duplicate initial admin.
+
 ## Features
 
 - Credentials login with an HTTP-only signed session, active-account enforcement, and first-login password change.
