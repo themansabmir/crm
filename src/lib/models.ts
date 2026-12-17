@@ -1,0 +1,15 @@
+import mongoose, { Schema, models, model } from "mongoose";
+
+const userSchema = new Schema({ name: { type: String, required: true, trim: true }, email: { type: String, required: true, unique: true, lowercase: true, index: true }, passwordHash: { type: String, required: true, select: false }, role: { type: String, enum: ["Super Admin", "Member"], default: "Member" }, isActive: { type: Boolean, default: true }, mustChangePassword: { type: Boolean, default: false } }, { timestamps: true });
+const contactSchema = new Schema({ name: { type: String, required: true, trim: true }, companyName: String, designation: String, email: String, phone: String, linkedIn: String, website: String, location: String, source: String, notes: String, createdBy: { type: Schema.Types.ObjectId, ref: "User" } }, { timestamps: true });
+contactSchema.index({ email: 1 }); contactSchema.index({ phone: 1 }); contactSchema.index({ name: "text", companyName: "text", email: "text" });
+const nextActionSchema = new Schema({ title: String, description: String, assignedTo: { type: Schema.Types.ObjectId, ref: "User" }, dueDate: Date, status: { type: String, enum: ["Pending", "Completed"], default: "Pending" }, completedAt: Date }, { _id: false });
+const leadSchema = new Schema({ leadId: { type: String, unique: true, index: true }, title: { type: String, required: true }, companyName: String, contactId: { type: Schema.Types.ObjectId, ref: "Contact", required: true }, industry: String, website: String, source: String, painPoints: String, proposedSolution: String, notes: String, estimatedValue: Number, priority: { type: String, enum: ["High", "Medium", "Low"], default: "Medium" }, stage: { type: String, enum: ["New", "Researching", "Ready for Outreach", "Contacted", "Follow-up", "Engaged", "Discovery / Meeting", "Proposal / Demo", "Negotiation", "Won", "Lost", "On Hold"], default: "New", index: true }, assignedTo: { type: Schema.Types.ObjectId, ref: "User" }, createdBy: { type: Schema.Types.ObjectId, ref: "User" }, nextAction: nextActionSchema }, { timestamps: true });
+leadSchema.index({ companyName: "text", title: "text", leadId: "text" }); leadSchema.index({ assignedTo: 1 });
+leadSchema.pre("validate", function () { if (!this.leadId) this.leadId = `ELQ-${new mongoose.Types.ObjectId().toHexString().slice(-8).toUpperCase()}`; });
+const activitySchema = new Schema({ leadId: { type: Schema.Types.ObjectId, ref: "Lead", required: true, index: true }, activityType: { type: String, required: true }, description: { type: String, required: true }, outcome: String, createdBy: { type: Schema.Types.ObjectId, ref: "User", required: true }, activityDate: { type: Date, default: Date.now } }, { timestamps: { createdAt: true, updatedAt: false } });
+activitySchema.index({ leadId: 1, activityDate: -1 });
+export const User = models.User || model("User", userSchema);
+export const Contact = models.Contact || model("Contact", contactSchema);
+export const Lead = models.Lead || model("Lead", leadSchema);
+export const Activity = models.Activity || model("Activity", activitySchema);

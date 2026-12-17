@@ -1,0 +1,2 @@
+import { NextResponse } from "next/server"; import { connectDB } from "@/lib/db"; import { requireUser } from "@/lib/auth"; import { User } from "@/lib/models";
+export async function GET() { try { await requireUser(); await connectDB(); const users = await User.find({ isActive: true }).select("name role").sort({ name: 1 }).lean(); return NextResponse.json(users); } catch (e) { return NextResponse.json({ error: String(e) }, { status: 401 }); } }

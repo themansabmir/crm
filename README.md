@@ -1,36 +1,42 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ElqoraLabs Internal Sales CRM
 
-## Getting Started
+A lightweight internal CRM built with Next.js App Router, TypeScript, Tailwind CSS, MongoDB, Mongoose, Zod, bcrypt, and Lucide icons.
 
-First, run the development server:
+## Requirements
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+- Node.js 20.9 or newer
+- pnpm (or npm)
+- A MongoDB Atlas cluster or compatible MongoDB deployment
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Local setup
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+1. Install dependencies with `pnpm install`.
+2. Copy `.env.example` to `.env.local`.
+3. Set `MONGODB_URI` to your database connection string. Add the app host to the Atlas network access list and create a database user with read/write permissions.
+4. Set `AUTH_SECRET` to a unique random value of at least 32 characters. For example, generate one with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`.
+5. Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in `.env.local`. These are only read by the seed script; they are never compiled into client code. Use the organization’s initial credentials and change the password at first sign-in.
+6. Create the initial admin: `pnpm seed`.
+7. Start the application: `pnpm dev`, then visit `http://localhost:3000`.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The seed operation creates one Super Admin only when the configured email is absent. The password is bcrypt hashed, and the account must change it on first login. Keep `.env.local` private and never commit it.
 
-## Learn More
+## Features
 
-To learn more about Next.js, take a look at the following resources:
+- Credentials login with an HTTP-only signed session, active-account enforcement, and first-login password change.
+- Server-side role checks on protected API operations. Members cannot create or delete leads or manage users.
+- Contact CRUD with duplicate checks and protection against deleting contacts that still have leads.
+- Lead records linked to contacts, next-action management, pipeline changes, and append-only activity timelines.
+- Dashboard metrics and recent/upcoming/overdue records based on MongoDB data.
+- User creation and activation management for Super Admins.
+- Search, pipeline and priority filtering, responsive lead table and Kanban view.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Production deployment
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Deploy to a Node.js host such as Vercel. Configure the same environment variables in the deployment environment, use a production MongoDB Atlas database with TLS and restricted network access, run `pnpm build`, then deploy the generated Next.js app. Run `pnpm seed` once against the production database before the first login. Set `NODE_ENV=production` in the host so session cookies are secure. Back up the database regularly and rotate `AUTH_SECRET` only with a planned sign-out of existing sessions.
 
-## Deploy on Vercel
+## Notes
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- All CRM records are stored in MongoDB; the application does not use mock records.
+- The initial admin email and password are environment configuration, not source defaults. Provide the email and password requested for the organization in `.env.local` before running the seed.
+- Lead and contact list APIs cap responses at 500 records; use search to narrow larger workspaces. Cursor pagination can be added as the dataset grows.
+- Configure Atlas networking and environment secrets before starting. Without `MONGODB_URI` and `AUTH_SECRET`, protected routes intentionally cannot operate.
