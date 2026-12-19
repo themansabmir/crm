@@ -16,12 +16,8 @@ import {
   Layers,
   LayoutDashboard,
   ListTodo,
-  LogOut,
   Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
-  Rows3,
   Search,
   Settings,
   Users,
@@ -63,7 +59,6 @@ function WorkspaceShellInner({
   const activeViewParam = searchParams.get("view") || "";
 
   const [mobile, setMobile] = useState(false);
-  const [treeCollapsed, setTreeCollapsed] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Result[]>([]);
@@ -171,16 +166,6 @@ function WorkspaceShellInner({
     }
   }
 
-  const railLinks = [
-    { href: "/", name: "Home", icon: LayoutDashboard },
-    { href: "/leads", name: "CRM", icon: BriefcaseBusiness },
-    { href: "/projects?scope=all&view=Table", name: "Projects", icon: Rows3 },
-    { href: "/calendar", name: "Calendar", icon: CalendarDays },
-    { href: "/docs", name: "Docs", icon: BookOpen },
-    { href: "/team", name: "Team", icon: Users },
-    { href: "/settings", name: "Settings", icon: Settings },
-  ];
-
   const docsByProject = new Map<string, SidebarDoc[]>();
   const generalDocs: SidebarDoc[] = [];
   for (const doc of docs) {
@@ -199,8 +184,13 @@ function WorkspaceShellInner({
     ? "All Work"
     : path === "/projects" && activeProjectParam
       ? projects.find((p) => p._id === activeProjectParam)?.name || "Projects"
-      : railLinks.find((item) => item.href === path)?.name ||
-        (path.startsWith("/leads/") ? "Deal details" : "Workspace");
+      : path.startsWith("/leads/")
+        ? "Deal details"
+        : path === "/leads"
+          ? "Deals"
+          : path === "/accounts"
+            ? "Customers"
+            : "Workspace";
 
   function spaceChildActive(
     hrefPath: string,
@@ -223,83 +213,15 @@ function WorkspaceShellInner({
     return true;
   }
 
-  const sidebarWidth = treeCollapsed ? 62 : 298;
-
   return (
     <div className="min-h-screen bg-[#f6f7fb] text-slate-800">
-      {/* Compact app rail and grouped workspace navigation */}
+      {/* Single grouped workspace navigation */}
       <aside
-        className={`fixed inset-y-0 left-0 z-30 flex border-r border-slate-200 bg-white transition-all ${
+        className={`fixed inset-y-0 left-0 z-30 flex w-[280px] border-r border-slate-200 bg-white transition-transform ${
           mobile ? "translate-x-0" : "-translate-x-full md:translate-x-0"
         }`}
-        style={{ width: `${sidebarWidth}px` }}
       >
-        {/* Slim Primary Rail */}
-        <div className="flex w-[62px] shrink-0 flex-col items-center border-r border-slate-100 bg-slate-900 py-3 text-slate-300">
-          <Link
-            href="/"
-            title="ElqoraLabs Home"
-            className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500 text-sm font-bold text-white shadow-sm"
-          >
-            e
-          </Link>
-
-          <nav className="mt-4 flex flex-1 flex-col items-center gap-1 overflow-y-auto px-1.5">
-            {railLinks.map((item) => {
-              const Icon = item.icon;
-              const active =
-                path === item.href ||
-                (item.href.startsWith("/projects?") && path === "/projects") ||
-                (item.href === "/leads" && path.startsWith("/leads/"));
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobile(false)}
-                  title={item.name}
-                  className={`flex w-12 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[9px] font-medium transition ${
-                    active
-                      ? "bg-indigo-600 text-white"
-                      : "text-slate-400 hover:bg-slate-800 hover:text-white"
-                  }`}
-                >
-                  <Icon size={16} />
-                  <span className="truncate">{item.name}</span>
-                </Link>
-              );
-            })}
-          </nav>
-
-          <div className="mt-auto flex flex-col items-center gap-2 border-t border-slate-800 pt-3">
-            <span
-              title={`${user.name} (${user.role})`}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-500/20 text-[10px] font-semibold text-indigo-200"
-            >
-              {user.name
-                .split(" ")
-                .map((part) => part[0])
-                .slice(0, 2)
-                .join("")
-                .toUpperCase()}
-            </span>
-            <button
-              type="button"
-              onClick={async () => {
-                await fetch("/api/auth/logout", { method: "POST" });
-                window.location.assign("/login");
-              }}
-              title="Log out"
-              aria-label="Log out"
-              className="rounded-md p-2 text-slate-400 hover:bg-slate-800 hover:text-white"
-            >
-              <LogOut size={15} />
-            </button>
-          </div>
-        </div>
-
-        {/* Projects and docs navigation panel */}
-        {!treeCollapsed && (
-          <div className="flex min-w-0 flex-1 flex-col bg-white">
+        <div className="flex min-w-0 flex-1 flex-col bg-white">
             <div className="flex h-[60px] items-center justify-between border-b border-slate-100 px-3.5">
               <div className="min-w-0">
                 <p className="truncate text-xs font-semibold text-slate-900">
@@ -310,14 +232,6 @@ function WorkspaceShellInner({
                 </p>
               </div>
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setTreeCollapsed(true)}
-                  title="Collapse sidebar"
-                  className="hidden rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 md:block"
-                >
-                  <PanelLeftClose size={15} />
-                </button>
                 <button
                   type="button"
                   onClick={() => setMobile(false)}
@@ -364,9 +278,10 @@ function WorkspaceShellInner({
                 {expandedSections.crm && (
                   <div className="ml-5 mt-0.5 space-y-0.5 border-l border-slate-100 pl-2">
                     {[
+                      ["/prospects", "Lead staging", BriefcaseBusiness],
                       ["/leads", "Deals", BriefcaseBusiness],
-                      ["/accounts", "Accounts", Building2],
-                      ["/contacts", "Contacts", ContactRound],
+                      ["/accounts", "Companies", Building2],
+                      ["/contacts", "People", ContactRound],
                     ].map(([href, label, Icon]) => {
                       const route = href as string;
                       const active = path === route || (route === "/leads" && path.startsWith("/leads/"));
@@ -655,8 +570,7 @@ function WorkspaceShellInner({
                 )}
               </section>
             </div>
-          </div>
-        )}
+        </div>
       </aside>
 
       {mobile && (
@@ -673,7 +587,7 @@ function WorkspaceShellInner({
           paddingLeft: undefined,
         }}
       >
-        <div className={treeCollapsed ? "md:pl-[62px]" : "md:pl-[298px]"}>
+        <div className="md:pl-[280px]">
           <header className="sticky top-0 z-10 flex h-[60px] items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur md:px-6">
             <div className="flex items-center gap-2.5">
               <button
@@ -684,16 +598,6 @@ function WorkspaceShellInner({
               >
                 <Menu size={20} />
               </button>
-              {treeCollapsed && (
-                <button
-                  type="button"
-                  onClick={() => setTreeCollapsed(false)}
-                  title="Expand workspace sidebar"
-                  className="hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 md:block"
-                >
-                  <PanelLeftOpen size={16} />
-                </button>
-              )}
               <span className="text-sm font-semibold text-slate-800">
                 {headerTitle}
               </span>
