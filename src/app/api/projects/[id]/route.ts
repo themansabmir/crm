@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { connectDB } from "@/lib/db";
-import { Project, User } from "@/lib/models";
+import { Lead, Project, User } from "@/lib/models";
+import { WorkspaceDoc } from "@/lib/docs-model";
+import { WorkspaceEvent } from "@/lib/events-model";
 import { requireUser } from "@/lib/auth";
 import mongoose from "mongoose";
 import { canAccessProject, canManageProject } from "@/lib/project-access";
@@ -18,6 +20,27 @@ type ListSubdoc = {
   tasks: TaskSubdoc[];
 };
 type Context = { params: Promise<{ id: string }> };
+export async function DELETE(_req: Request, context: Context) {
+  try {
+    const user = await requireUser(["Super Admin"]);
+    await connectDB();
+    const { id } = await context.params;
+    if (!mongoose.isValidObjectId(id)) return NextResponse.json({ error: "Invalid project" }, { status: 400 });
+    const project = await Project.findById(id).select("_id").lean();
+    if (!project) return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    await Promise.all([
+      WorkspaceDoc.deleteMany({ projectId: id }),
+      WorkspaceEvent.deleteMany({ projectId: id }),
+      Lead.updateMany({ projectId: id }, { $set: { projectId: null } }),
+    ]);
+    await Project.deleteOne({ _id: id });
+    return NextResponse.json({ ok: true, deletedBy: user.id });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return NextResponse.json({ error: message }, { status: message === "FORBIDDEN" ? 403 : 401 });
+  }
+}
+
 export async function GET(_req: Request, context: Context) {
   try {
     const user = await requireUser(); await connectDB(); const { id } = await context.params;
@@ -35,7 +58,7 @@ export async function PATCH(req: Request, context: Context) {
     if (!mongoose.isValidObjectId(id)) return NextResponse.json({ error: "Invalid project" }, { status: 400 });
     const body = await req.json(); const project = await Project.findById(id); if (!project) return NextResponse.json({ error: "Project not found" }, { status: 404 });
     if (!canAccessProject(project, user)) return NextResponse.json({ error: "You do not have access to this project" }, { status: 403 });
-    if (["archive", "rename", "addList", "renameList", "setMembers"].includes(body.action) && !canManageProject(project, user)) return NextResponse.json({ error: "You cannot manage this project" }, { status: 403 });
+    if (["archive", "restore", "rename", "addList", "renameList", "setMembers"].includes(body.action) && !canManageProject(project, user)) return NextResponse.json({ error: "You cannot manage this project" }, { status: 403 });
     if (body.action === "setMembers") { const memberIds = Array.isArray(body.memberIds) ? body.memberIds : []; if (memberIds.some((memberId: string) => !mongoose.isValidObjectId(memberId))) return NextResponse.json({ error: "Member list contains an invalid user" }, { status: 400 }); const members = await User.find({ _id: { $in: memberIds }, isActive: true }).select("_id role").lean(); if (members.length !== memberIds.length || members.some(member => member.role === "Sales Rep")) return NextResponse.json({ error: "Only active internal team members can be assigned to a project" }, { status: 400 }); project.memberIds = [...new Set([...memberIds.map(String), String(project.ownerId || user.id)])].map(memberId => new mongoose.Types.ObjectId(memberId)); }
     else if (body.action === "renameList") { const list = project.lists.id(body.listId); if (!list) return NextResponse.json({ error: "List not found" }, { status: 404 }); list.name = String(body.name || "").trim() || list.name; }
     else if (body.action === "deleteTask") { const list = project.lists.id(body.listId); const task = list?.tasks.id(body.taskId); if (!task) return NextResponse.json({ error: "Task not found" }, { status: 404 }); const allProjectTasks = (project.lists as ListSubdoc[]).flatMap((l) => l.tasks); if (allProjectTasks.some((candidate) => String(candidate.parentId || "") === String(task._id))) return NextResponse.json({ error: "Delete this task's children first" }, { status: 409 }); for (const candidate of allProjectTasks) candidate.dependsOn = candidate.dependsOn.filter((id: unknown) => String(id) !== String(task._id)); task.deleteOne(); }
@@ -61,6 +84,7 @@ export async function PATCH(req: Request, context: Context) {
       if (task.startDate && task.dueDate && task.dueDate < task.startDate) return NextResponse.json({ error: "Due date must be on or after start date" }, { status: 400 });
     }
     else if (body.action === "archive") project.status = "Archived";
+    else if (body.action === "restore") project.status = "Active";
     else if (body.action === "rename") project.name = String(body.name || "").trim() || project.name;
     else if (body.name !== undefined) project.name = String(body.name).trim() || project.name;
     const allTasksForRollup = (project.lists as ListSubdoc[]).flatMap((l) => l.tasks);

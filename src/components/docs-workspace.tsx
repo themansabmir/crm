@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -35,6 +35,7 @@ import {
   Code,
   X,
 } from "lucide-react";
+import { editorHtmlToMarkdown, markdownToEditorHtml } from "@/lib/rich-text";
 import { SafeMarkdown } from "@/app/docs/_components/safe-markdown";
 import {
   DocVersion,
@@ -145,7 +146,8 @@ export function DocsWorkspace({
   });
 
   const [selectionExcerpt, setSelectionExcerpt] = useState("");
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const richEditorRef = useRef<HTMLDivElement | null>(null);
   const loadedDocSnapshotRef = useRef<{
     id: string;
     title: string;
@@ -423,6 +425,46 @@ export function DocsWorkspace({
     }
   }
 
+  async function importPages(files: FileList | null) {
+    if (!files?.length) return;
+    const pages = Array.from(files).filter((file) => /\.(html?|md|txt)$/i.test(file.name));
+    if (!pages.length) {
+      showNotice("Choose HTML, Markdown, or text pages to import.", "error");
+      return;
+    }
+    setBusy(true);
+    try {
+      const imported: DocItem[] = [];
+      for (const file of pages) {
+        const source = await file.text();
+        let pageTitle = file.name.replace(/\.(html?|md|txt)$/i, "").replace(/[-_]/g, " ");
+        let contentMd = source;
+        if (/\.html?$/i.test(file.name)) {
+          const parsed = new DOMParser().parseFromString(source, "text/html");
+          pageTitle = parsed.querySelector("h1")?.textContent?.trim() || parsed.title || pageTitle;
+          contentMd = editorHtmlToMarkdown(parsed.body.innerHTML);
+        }
+        const created = await api<DocItem>("/api/docs", "POST", {
+          title: pageTitle || "Imported page",
+          contentMd,
+          projectId: projectFilter && projectFilter !== "none" ? projectFilter : null,
+        });
+        imported.push(created);
+      }
+      setQuery("");
+      setRequestedDocId("");
+      setDocs((current) => [...imported, ...current]);
+      await selectDoc(imported[0]);
+      showNotice(`Imported ${imported.length} page${imported.length === 1 ? "" : "s"}.`);
+    } catch (error) {
+      void loadDocs();
+      showNotice((error as Error).message, "error");
+    } finally {
+      setBusy(false);
+      if (importInputRef.current) importInputRef.current.value = "";
+    }
+  }
+
   async function updatePlacement(patch: {
     projectId?: string | null;
     listId?: string | null;
@@ -508,7 +550,7 @@ export function DocsWorkspace({
     }
   }
 
-  function applyMarkdown(
+  function applyFormatting(
     kind:
       | "h1"
       | "h2"
@@ -525,129 +567,40 @@ export function DocsWorkspace({
       | "table"
       | "link"
   ) {
-    const el = textareaRef.current;
-    const start = el ? el.selectionStart : content.length;
-    const end = el ? el.selectionEnd : content.length;
-    const selected = content.slice(start, end);
-
-    let insert = "";
-    let cursorOffset = 0;
-
-    const lineStart = content.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
-    const prefixNewline = start > 0 && content[start - 1] !== "\n" ? "\n" : "";
-
+    const editor = richEditorRef.current;
+    if (!editor) return;
+    editor.focus();
+    const command = (name: string, value?: string) => document.execCommand(name, false, value);
     switch (kind) {
-      case "h1":
-        insert = `${prefixNewline}# ${selected || "Heading 1"}`;
-        cursorOffset = insert.length;
-        break;
-      case "h2":
-        insert = `${prefixNewline}## ${selected || "Heading 2"}`;
-        cursorOffset = insert.length;
-        break;
-      case "h3":
-        insert = `${prefixNewline}### ${selected || "Heading 3"}`;
-        cursorOffset = insert.length;
-        break;
-      case "bold":
-        insert = `**${selected || "bold text"}**`;
-        cursorOffset = selected ? insert.length : 2;
-        break;
-      case "italic":
-        insert = `*${selected || "italic text"}*`;
-        cursorOffset = selected ? insert.length : 1;
-        break;
-      case "strike":
-        insert = `~~${selected || "strikethrough"}~~`;
-        cursorOffset = selected ? insert.length : 2;
-        break;
-      case "code":
-        insert = `\`${selected || "code"}\``;
-        cursorOffset = selected ? insert.length : 1;
-        break;
-      case "codeblock":
-        insert = `${prefixNewline}\`\`\`ts\n${selected || "// code here"}\n\`\`\`\n`;
-        cursorOffset = insert.length;
-        break;
-      case "quote":
-        insert = `${prefixNewline}> ${selected || "Quote or key takeaway"}`;
-        cursorOffset = insert.length;
-        break;
-      case "ul":
-        insert = `${prefixNewline}- ${selected || "List item"}`;
-        cursorOffset = insert.length;
-        break;
-      case "ol":
-        insert = `${prefixNewline}1. ${selected || "First step"}`;
-        cursorOffset = insert.length;
-        break;
-      case "checklist":
-        insert = `${prefixNewline}- [ ] ${selected || "Action item"}`;
-        cursorOffset = insert.length;
-        break;
-      case "table":
-        insert = `${prefixNewline}| Item | Owner | Status |\n| --- | --- | --- |\n| Deliverable | Team | Pending |\n`;
-        cursorOffset = insert.length;
-        break;
-      case "link":
-        insert = `[${selected || "link text"}](https://)`;
-        cursorOffset = insert.length - 1;
-        break;
+      case "h1": command("formatBlock", "H1"); break;
+      case "h2": command("formatBlock", "H2"); break;
+      case "h3": command("formatBlock", "H3"); break;
+      case "bold": command("bold"); break;
+      case "italic": command("italic"); break;
+      case "strike": command("strikeThrough"); break;
+      case "code": command("insertHTML", "<code>code</code>"); break;
+      case "codeblock": command("insertHTML", "<pre><code>Write code here</code></pre><p><br></p>"); break;
+      case "quote": command("formatBlock", "BLOCKQUOTE"); break;
+      case "ul": command("insertUnorderedList"); break;
+      case "ol": command("insertOrderedList"); break;
+      case "checklist": command("insertHTML", "<ul><li>☐ Action item</li></ul><p><br></p>"); break;
+      case "table": command("insertHTML", "<table><tbody><tr><th>Item</th><th>Owner</th><th>Status</th></tr><tr><td>Deliverable</td><td>Team</td><td>Pending</td></tr></tbody></table><p><br></p>"); break;
+      case "link": command("insertHTML", '<a href="https://example.com">Link text</a>'); break;
     }
-
-    const updated =
-      kind === "h1" ||
-      kind === "h2" ||
-      kind === "h3" ||
-      kind === "quote" ||
-      kind === "ul" ||
-      kind === "ol" ||
-      kind === "checklist"
-        ? selected
-          ? content.slice(0, start) + insert + content.slice(end)
-          : content.slice(0, lineStart) +
-            insert.replace(/^\n/, "") +
-            content.slice(start)
-        : content.slice(0, start) + insert + content.slice(end);
-
-    setContent(updated);
-    if (el) {
-      window.requestAnimationFrame(() => {
-        el.focus();
-        const pos =
-          selected ||
-          !["h1", "h2", "h3", "quote", "ul", "ol", "checklist"].includes(kind)
-            ? start + cursorOffset
-            : lineStart + insert.replace(/^\n/, "").length;
-        el.setSelectionRange(pos, pos);
-      });
-    }
+    setContent(editorHtmlToMarkdown(editor.innerHTML));
+    updateSelectionState();
   }
 
   function updateSelectionState() {
-    const el = textareaRef.current;
-    if (!el) return;
-    const text = el.value.slice(el.selectionStart, el.selectionEnd).trim();
+    const text = window.getSelection()?.toString().trim() || "";
     setSelectionExcerpt(text);
   }
 
   function openHighlightToTaskFromEditor() {
-    const el = textareaRef.current;
-    let rawText = "";
-    let lineIndex: number | null = null;
-
-    if (el) {
-      const selected = el.value.slice(el.selectionStart, el.selectionEnd).trim();
-      if (selected) {
-        rawText = selected;
-        lineIndex = el.value.slice(0, el.selectionStart).split("\n").length - 1;
-      } else {
-        const beforeCursor = el.value.slice(0, el.selectionStart);
-        lineIndex = beforeCursor.split("\n").length - 1;
-        const lines = el.value.split("\n");
-        rawText = (lines[lineIndex] || "").trim();
-      }
-    }
+    const selected = window.getSelection()?.toString().trim() || "";
+    const lines = content.split("\n");
+    const rawText = selected || lines[0] || "";
+    const lineIndex = selected ? null : 0;
 
     setTaskModalState({
       open: true,
@@ -702,6 +655,24 @@ export function DocsWorkspace({
             >
               <Plus size={17} />
             </button>
+            <button
+              type="button"
+              title="Import exported HTML, Markdown, or text pages"
+              onClick={() => importInputRef.current?.click()}
+              disabled={busy}
+              className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-600 disabled:opacity-50"
+            >
+              <FileText size={16} />
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              multiple
+              accept=".html,.htm,.md,.txt"
+              className="hidden"
+              onChange={(event) => void importPages(event.target.files)}
+              {...({ webkitdirectory: "" } as React.InputHTMLAttributes<HTMLInputElement> & { webkitdirectory?: string })}
+            />
           </div>
 
           <label className="relative mt-3 block">
@@ -1052,75 +1023,75 @@ export function DocsWorkspace({
               <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 bg-slate-50/70 px-5 py-2 md:px-8">
                 <ToolbarBtn
                   label="Heading 1"
-                  onClick={() => applyMarkdown("h1")}
+                  onClick={() => applyFormatting("h1")}
                   icon={<Heading1 size={14} />}
                 />
                 <ToolbarBtn
                   label="Heading 2"
-                  onClick={() => applyMarkdown("h2")}
+                  onClick={() => applyFormatting("h2")}
                   icon={<Heading2 size={14} />}
                 />
                 <ToolbarBtn
                   label="Heading 3"
-                  onClick={() => applyMarkdown("h3")}
+                  onClick={() => applyFormatting("h3")}
                   icon={<Heading3 size={14} />}
                 />
                 <span className="mx-1 h-4 w-px bg-slate-200" />
                 <ToolbarBtn
                   label="Bold"
-                  onClick={() => applyMarkdown("bold")}
+                  onClick={() => applyFormatting("bold")}
                   icon={<Bold size={14} />}
                 />
                 <ToolbarBtn
                   label="Italic"
-                  onClick={() => applyMarkdown("italic")}
+                  onClick={() => applyFormatting("italic")}
                   icon={<Italic size={14} />}
                 />
                 <ToolbarBtn
                   label="Strikethrough"
-                  onClick={() => applyMarkdown("strike")}
+                  onClick={() => applyFormatting("strike")}
                   icon={<Strikethrough size={14} />}
                 />
                 <ToolbarBtn
                   label="Inline code"
-                  onClick={() => applyMarkdown("code")}
+                  onClick={() => applyFormatting("code")}
                   icon={<Code size={14} />}
                 />
                 <span className="mx-1 h-4 w-px bg-slate-200" />
                 <ToolbarBtn
                   label="Bullet list"
-                  onClick={() => applyMarkdown("ul")}
+                  onClick={() => applyFormatting("ul")}
                   icon={<List size={14} />}
                 />
                 <ToolbarBtn
                   label="Numbered list"
-                  onClick={() => applyMarkdown("ol")}
+                  onClick={() => applyFormatting("ol")}
                   icon={<ListOrdered size={14} />}
                 />
                 <ToolbarBtn
                   label="Checklist"
-                  onClick={() => applyMarkdown("checklist")}
+                  onClick={() => applyFormatting("checklist")}
                   icon={<CheckSquare size={14} />}
                 />
                 <span className="mx-1 h-4 w-px bg-slate-200" />
                 <ToolbarBtn
                   label="Blockquote"
-                  onClick={() => applyMarkdown("quote")}
+                  onClick={() => applyFormatting("quote")}
                   icon={<Quote size={14} />}
                 />
                 <ToolbarBtn
                   label="Code block"
-                  onClick={() => applyMarkdown("codeblock")}
+                  onClick={() => applyFormatting("codeblock")}
                   icon={<Code2 size={14} />}
                 />
                 <ToolbarBtn
                   label="Table"
-                  onClick={() => applyMarkdown("table")}
+                  onClick={() => applyFormatting("table")}
                   icon={<Table2 size={14} />}
                 />
                 <ToolbarBtn
                   label="Link"
-                  onClick={() => applyMarkdown("link")}
+                  onClick={() => applyFormatting("link")}
                   icon={<Link2 size={14} />}
                 />
 
@@ -1155,18 +1126,12 @@ export function DocsWorkspace({
                       : ""
                   }`}
                 >
-                  <textarea
-                    ref={textareaRef}
-                    aria-label="Document Markdown content"
+                  <RichTextEditor
+                    ref={richEditorRef}
+                    aria-label="Document content"
                     value={content}
-                    onChange={(event) => setContent(event.target.value)}
-                    onSelect={updateSelectionState}
-                    onKeyUp={updateSelectionState}
-                    onMouseUp={updateSelectionState}
-                    placeholder={
-                      "Start writing in Markdown…\n\nUse # for headings, - [ ] for checklists, > for quotes, or ``` for code blocks."
-                    }
-                    className="min-h-[420px] w-full flex-1 resize-none border-0 px-5 py-5 font-mono text-sm leading-7 text-slate-700 outline-none placeholder:text-slate-300 focus:ring-0 md:px-8"
+                    onChange={setContent}
+                    onSelectionChange={updateSelectionState}
                   />
                 </div>
               )}
@@ -1174,7 +1139,7 @@ export function DocsWorkspace({
               {mode !== "write" && (
                 <div className="overflow-y-auto bg-slate-50/30 px-5 py-5 md:px-8">
                   <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    <span>Safe Markdown preview</span>
+                    <span>Document preview</span>
                     <span>Click checklists to toggle or convert to task</span>
                   </div>
                   <SafeMarkdown
@@ -1411,6 +1376,62 @@ export function DocsWorkspace({
   );
 }
 
+const RichTextEditor = forwardRef<HTMLDivElement, {
+  value: string;
+  onChange: (value: string) => void;
+  onSelectionChange: () => void;
+  "aria-label": string;
+}>(function RichTextEditor({ value, onChange, onSelectionChange, "aria-label": ariaLabel }, forwardedRef) {
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const previousValueRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (previousValueRef.current === value) {
+      previousValueRef.current = null;
+      return;
+    }
+    editor.innerHTML = markdownToEditorHtml(value);
+    previousValueRef.current = value;
+  }, [value]);
+
+  function setEditorRef(node: HTMLDivElement | null) {
+    editorRef.current = node;
+    if (typeof forwardedRef === "function") forwardedRef(node);
+    else if (forwardedRef) forwardedRef.current = node;
+  }
+
+  function updateValue() {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const next = editorHtmlToMarkdown(editor.innerHTML);
+    previousValueRef.current = next;
+    onChange(next);
+  }
+
+  return (
+    <div
+      ref={setEditorRef}
+      role="textbox"
+      aria-label={ariaLabel}
+      aria-multiline="true"
+      contentEditable
+      suppressContentEditableWarning
+      onInput={updateValue}
+      onKeyUp={onSelectionChange}
+      onMouseUp={onSelectionChange}
+      onPaste={(event) => {
+        event.preventDefault();
+        document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+        updateValue();
+      }}
+      data-placeholder="Start writing... use the toolbar for headings, lists, links, and tables."
+      className="min-h-[420px] w-full flex-1 overflow-y-auto px-5 py-5 text-sm leading-7 text-slate-700 outline-none empty:before:pointer-events-none empty:before:text-slate-300 empty:before:content-[attr(data-placeholder)] md:px-8 [&_a]:text-indigo-600 [&_a]:underline [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-indigo-300 [&_blockquote]:pl-4 [&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 [&_h1]:my-4 [&_h1]:text-2xl [&_h1]:font-semibold [&_h2]:my-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:my-3 [&_h3]:text-lg [&_h3]:font-semibold [&_li]:ml-5 [&_li]:list-disc [&_ol_li]:list-decimal [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-slate-900 [&_pre]:p-4 [&_pre]:font-mono [&_pre]:text-slate-100 [&_table]:my-4 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-200 [&_td]:p-2 [&_th]:border [&_th]:border-slate-200 [&_th]:bg-slate-50 [&_th]:p-2 [&_th]:text-left"
+    />
+  );
+});
+
 function ToolbarBtn({
   label,
   icon,
@@ -1423,6 +1444,7 @@ function ToolbarBtn({
   return (
     <button
       type="button"
+      onMouseDown={(event) => event.preventDefault()}
       title={label}
       aria-label={label}
       onClick={onClick}

@@ -24,9 +24,11 @@ import {
   Search,
   Table2,
   Trash2,
+  Users,
   Zap,
 } from "lucide-react";
 import { TaskDrawer } from "@/components/task-drawer";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 type Task = {
   _id: string;
@@ -56,10 +58,13 @@ type Project = {
   _id: string;
   name: string;
   description?: string;
+  ownerId?: string;
+  memberIds?: string[];
+  status?: string;
   lists: ProjectList[];
 };
 
-type Member = { _id: string; name: string };
+type Member = { _id: string; name: string; role?: string };
 type WorkspaceView = "Table" | "Epics" | "Gantt" | "List" | "Kanban";
 
 type EnrichedTask = Task & {
@@ -128,11 +133,13 @@ function getEpicProgress(epic: Task, allProjectTasks: Task[]) {
 
 export function ProjectsWorkspace({
   userId,
+  userRole = "Member",
   initialProjectId = "",
   initialScope = "project",
   initialView = "",
 }: {
   userId: string;
+  userRole?: string;
   initialProjectId?: string;
   initialScope?: "project" | "all";
   initialView?: string;
@@ -189,6 +196,16 @@ export function ProjectsWorkspace({
   const [loadedViewScope, setLoadedViewScope] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [accessOpen, setAccessOpen] = useState(false);
+  const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [confirmState, setConfirmState] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
 
   // Inline creation state (no window.prompt!)
 
@@ -647,6 +664,16 @@ export function ProjectsWorkspace({
                 <FileText size={13} />
                 Project Docs
               </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedMembers((project.memberIds || []).map(String));
+                  setAccessOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                <Users size={13} /> Access
+              </button>
               {creatingListInline ? (
                 <form
                   onSubmit={(e) => {
@@ -691,14 +718,8 @@ export function ProjectsWorkspace({
                 aria-label="Rename project"
                 title="Rename project"
                 onClick={() => {
-                  const name = window.prompt("Project name", project.name);
-                  if (name?.trim()) {
-                    void mutate(
-                      project._id,
-                      { action: "rename", name: name.trim() },
-                      "Project renamed"
-                    );
-                  }
+                  setRenameDraft(project.name);
+                  setRenameOpen(true);
                 }}
                 className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
               >
@@ -706,21 +727,57 @@ export function ProjectsWorkspace({
               </button>
               <button
                 type="button"
-                aria-label="Archive project"
-                title="Archive project"
+                aria-label={project.status === "Archived" ? "Restore project" : "Archive project"}
+                title={project.status === "Archived" ? "Restore project" : "Archive project"}
                 onClick={() => {
-                  if (window.confirm(`Archive ${project.name}?`)) {
-                    void mutate(
-                      project._id,
-                      { action: "archive" },
-                      "Project archived"
-                    );
+                  if (project.status === "Archived") {
+                    void mutate(project._id, { action: "restore" }, "Project restored");
+                    return;
                   }
+                  setConfirmState({
+                    title: "Archive project?",
+                    description: `Archive ${project.name}? A Super Admin can restore it later.`,
+                    confirmLabel: "Archive project",
+                    onConfirm: () => {
+                      setConfirmState(null);
+                      void mutate(project._id, { action: "archive" }, "Project archived");
+                    },
+                  });
                 }}
                 className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
               >
                 <Archive size={14} />
               </button>
+              {userRole === "Super Admin" && (
+                <button
+                  type="button"
+                  aria-label="Delete project"
+                  title="Delete project permanently"
+                  onClick={() => setConfirmState({
+                    title: "Delete project permanently?",
+                    description: `This permanently removes ${project.name}, its tasks, epics, and project documents. Only a Super Admin can do this.`,
+                    confirmLabel: "Delete project",
+                    onConfirm: async () => {
+                      setBusy(true);
+                      try {
+                        await request(`/api/projects/${project._id}`, "DELETE");
+                        setConfirmState(null);
+                        setSelected("");
+                        await load();
+                        window.dispatchEvent(new Event("elq:workspace-refresh"));
+                        setMessage("Project deleted");
+                      } catch (error) {
+                        setMessage((error as Error).message);
+                      } finally {
+                        setBusy(false);
+                      }
+                    },
+                  })}
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                >
+                  <Trash2 size={14} />
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -939,17 +996,19 @@ export function ProjectsWorkspace({
                 })
               }
               onDelete={(task) => {
-                if (window.confirm(`Delete “${task.title}”?`)) {
-                  void mutate(
-                    task.projectId,
-                    {
+                setConfirmState({
+                  title: "Delete task?",
+                  description: `Delete ${task.title}? This cannot be undone.`,
+                  confirmLabel: "Delete task",
+                  onConfirm: () => {
+                    setConfirmState(null);
+                    void mutate(task.projectId, {
                       action: "deleteTask",
                       listId: task.listId,
                       taskId: task._id,
-                    },
-                    "Task deleted"
-                  );
-                }
+                    }, "Task deleted");
+                  },
+                });
               }}
               onOpenDrawer={(task) =>
                 setActiveTask({
@@ -1289,6 +1348,63 @@ export function ProjectsWorkspace({
           onClose={() => setActiveTask(null)}
           onChanged={() => void load()}
         />
+      )}
+
+      {confirmState && (
+        <ConfirmDialog
+          title={confirmState.title}
+          description={confirmState.description}
+          confirmLabel={confirmState.confirmLabel}
+          busy={busy}
+          onCancel={() => setConfirmState(null)}
+          onConfirm={confirmState.onConfirm}
+        />
+      )}
+
+      {renameOpen && project && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/35 p-4">
+          <section role="dialog" aria-modal="true" aria-label="Rename project" className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl">
+            <h2 className="text-sm font-semibold text-slate-900">Rename project</h2>
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              const name = renameDraft.trim();
+              if (!name) return;
+              setRenameOpen(false);
+              void mutate(project._id, { action: "rename", name }, "Project renamed");
+            }} className="mt-4 space-y-4">
+              <input autoFocus value={renameDraft} onChange={(event) => setRenameDraft(event.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-indigo-400" />
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setRenameOpen(false)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-600">Cancel</button>
+                <button disabled={busy || !renameDraft.trim()} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-50">Save name</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {accessOpen && project && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/35 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setAccessOpen(false); }}>
+          <section role="dialog" aria-modal="true" aria-label="Project access" className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl">
+            <h2 className="text-sm font-semibold text-slate-900">Project access</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-500">People added here can manage project work. Only a Super Admin can permanently delete the project.</p>
+            <div className="mt-4 max-h-72 space-y-1 overflow-y-auto">
+              {users.filter((member) => member.role !== "Sales Rep").map((member) => {
+                const checked = selectedMembers.includes(member._id) || String(project.ownerId || "") === member._id;
+                return (
+                  <label key={member._id} className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 hover:bg-slate-50">
+                    <input type="checkbox" checked={checked} disabled={String(project.ownerId || "") === member._id} onChange={(event) => setSelectedMembers((current) => event.target.checked ? [...new Set([...current, member._id])] : current.filter((id) => id !== member._id))} className="h-4 w-4 accent-indigo-600" />
+                    <span className="min-w-0 flex-1 text-xs font-medium text-slate-700">{member.name}</span>
+                    {String(project.ownerId || "") === member._id && <span className="text-[10px] text-slate-400">Owner</span>}
+                  </label>
+                );
+              })}
+            </div>
+            <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button type="button" onClick={() => setAccessOpen(false)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs text-slate-600">Cancel</button>
+              <button type="button" disabled={busy} onClick={() => { void mutate(project._id, { action: "setMembers", memberIds: selectedMembers }, "Project access updated"); setAccessOpen(false); }} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-50">Save access</button>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   );

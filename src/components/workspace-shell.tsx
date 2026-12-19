@@ -10,12 +10,9 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
-  Columns3,
   Command,
   ContactRound,
   FileText,
-  FolderKanban,
-  GanttChartSquare,
   Layers,
   LayoutDashboard,
   ListTodo,
@@ -42,6 +39,7 @@ type Result = {
 type SidebarProject = {
   _id: string;
   name: string;
+  status?: string;
   lists?: Array<{ _id: string; name: string; tasks?: Array<{ _id: string }> }>;
 };
 type SidebarDoc = {
@@ -75,6 +73,7 @@ function WorkspaceShellInner({
   const [expandedProjects, setExpandedProjects] = useState<
     Record<string, boolean>
   >({});
+  const [expandedSections, setExpandedSections] = useState({ crm: true, people: false });
   const [creatingProject, setCreatingProject] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
 
@@ -174,16 +173,11 @@ function WorkspaceShellInner({
 
   const railLinks = [
     { href: "/", name: "Home", icon: LayoutDashboard },
+    { href: "/leads", name: "CRM", icon: BriefcaseBusiness },
+    { href: "/projects?scope=all&view=Table", name: "Projects", icon: Rows3 },
     { href: "/calendar", name: "Calendar", icon: CalendarDays },
-    { href: "/leads", name: "Deals", icon: BriefcaseBusiness },
-    { href: "/accounts", name: "Accounts", icon: Building2 },
-    { href: "/contacts", name: "Contacts", icon: ContactRound },
-    { href: "/projects", name: "Projects", icon: Rows3 },
     { href: "/docs", name: "Docs", icon: BookOpen },
     { href: "/team", name: "Team", icon: Users },
-    ...(user.role === "Super Admin"
-      ? [{ href: "/users", name: "Users", icon: Users }]
-      : []),
     { href: "/settings", name: "Settings", icon: Settings },
   ];
 
@@ -233,7 +227,7 @@ function WorkspaceShellInner({
 
   return (
     <div className="min-h-screen bg-[#f6f7fb] text-slate-800">
-      {/* Combined ClickUp-style Sidebar: Far-left icon rail + Spaces (Projects & Docs) panel */}
+      {/* Compact app rail and grouped workspace navigation */}
       <aside
         className={`fixed inset-y-0 left-0 z-30 flex border-r border-slate-200 bg-white transition-all ${
           mobile ? "translate-x-0" : "-translate-x-full md:translate-x-0"
@@ -255,6 +249,7 @@ function WorkspaceShellInner({
               const Icon = item.icon;
               const active =
                 path === item.href ||
+                (item.href.startsWith("/projects?") && path === "/projects") ||
                 (item.href === "/leads" && path.startsWith("/leads/"));
               return (
                 <Link
@@ -302,7 +297,7 @@ function WorkspaceShellInner({
           </div>
         </div>
 
-        {/* Spaces / Projects & Docs Tree Panel */}
+        {/* Projects and docs navigation panel */}
         {!treeCollapsed && (
           <div className="flex min-w-0 flex-1 flex-col bg-white">
             <div className="flex h-[60px] items-center justify-between border-b border-slate-100 px-3.5">
@@ -311,7 +306,7 @@ function WorkspaceShellInner({
                   elqoralabs
                 </p>
                 <p className="truncate text-[10px] text-slate-400">
-                  Spaces · Projects · Docs
+                  Home · CRM · Projects · Docs
                 </p>
               </div>
               <div className="flex items-center gap-1">
@@ -349,15 +344,52 @@ function WorkspaceShellInner({
             </div>
 
             <div className="flex-1 overflow-y-auto px-2 pb-4">
+              <Link
+                href="/"
+                onClick={() => setMobile(false)}
+                className={`mb-1 flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs ${path === "/" ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"}`}
+              >
+                <LayoutDashboard size={14} /> Home
+              </Link>
+
+              <section className="mb-3">
+                <button
+                  type="button"
+                  onClick={() => setExpandedSections((current) => ({ ...current, crm: !current.crm }))}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  {expandedSections.crm ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <BriefcaseBusiness size={14} /> CRM
+                </button>
+                {expandedSections.crm && (
+                  <div className="ml-5 mt-0.5 space-y-0.5 border-l border-slate-100 pl-2">
+                    {[
+                      ["/leads", "Deals", BriefcaseBusiness],
+                      ["/accounts", "Accounts", Building2],
+                      ["/contacts", "Contacts", ContactRound],
+                    ].map(([href, label, Icon]) => {
+                      const route = href as string;
+                      const active = path === route || (route === "/leads" && path.startsWith("/leads/"));
+                      const ItemIcon = Icon as typeof BriefcaseBusiness;
+                      return (
+                        <Link key={route} href={route} onClick={() => setMobile(false)} className={`flex items-center gap-2 rounded-md px-2 py-1 text-[11px] ${active ? "bg-slate-100 font-medium text-slate-900" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"}`}>
+                          <ItemIcon size={12} /> {label as string}
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
               <div className="mb-3">
                 <div className="mb-1 flex items-center justify-between px-2">
                   <span className="text-[10px] font-semibold uppercase tracking-[.12em] text-slate-400">
-                    Spaces
+                    Project Management
                   </span>
                   <button
                     type="button"
                     onClick={() => setCreatingProject((v) => !v)}
-                    title="New space / project"
+                    title="New project"
                     className="rounded p-1 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600"
                   >
                     <Plus size={13} />
@@ -370,13 +402,13 @@ function WorkspaceShellInner({
                       autoFocus
                       value={newProjectName}
                       onChange={(e) => setNewProjectName(e.target.value)}
-                      placeholder="Space name + Enter"
+                      placeholder="Project name + Enter"
                       className="w-full rounded-md border border-indigo-300 px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-indigo-100"
                     />
                   </form>
                 )}
 
-                {/* All Work — shared List / Board / Gantt across every project */}
+                {/* Shared work across every project */}
                 <div className="mb-1">
                   <Link
                     href="/projects?scope=all&view=Table"
@@ -390,33 +422,6 @@ function WorkspaceShellInner({
                     <Layers size={14} className="shrink-0 text-indigo-500" />
                     <span className="truncate">All Work</span>
                   </Link>
-                  <div className="ml-5 mt-0.5 space-y-0.5 border-l border-slate-100 pl-2">
-                    {(
-                      [
-                        ["/projects?scope=all&view=Table", "List", ListTodo, "Table"],
-                        ["/projects?scope=all&view=Kanban", "Board", Columns3, "Kanban"],
-                        ["/projects?scope=all&view=Epics", "Epics", FolderKanban, "Epics"],
-                        ["/projects?scope=all&view=Gantt", "Gantt", GanttChartSquare, "Gantt"],
-                      ] as const
-                    ).map(([href, label, Icon, view]) => (
-                      <Link
-                        key={href}
-                        href={href}
-                        onClick={() => setMobile(false)}
-                        className={`flex items-center gap-2 rounded-md px-2 py-1 text-[11px] ${
-                          spaceChildActive("/projects", {
-                            scope: "all",
-                            view,
-                          })
-                            ? "bg-slate-100 font-medium text-slate-900"
-                            : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
-                        }`}
-                      >
-                        <Icon size={12} />
-                        <span>{label}</span>
-                      </Link>
-                    ))}
-                  </div>
                 </div>
 
                 <div className="space-y-0.5">
@@ -491,8 +496,8 @@ function WorkspaceShellInner({
                             <span className="truncate">{proj.name}</span>
                           </Link>
 
-                          <span className="text-[10px] text-slate-400">
-                            {taskCount}
+                          <span className={`text-[10px] ${proj.status === "Archived" ? "text-amber-600" : "text-slate-400"}`}>
+                            {proj.status === "Archived" ? "Archived" : taskCount}
                           </span>
                         </div>
 
@@ -512,45 +517,6 @@ function WorkspaceShellInner({
                               List
                             </Link>
                             <Link
-                              href={`/projects?projectId=${proj._id}&view=Kanban`}
-                              onClick={() => setMobile(false)}
-                              className={childClass(
-                                spaceChildActive("/projects", {
-                                  projectId: proj._id,
-                                  view: "Kanban",
-                                })
-                              )}
-                            >
-                              <Columns3 size={12} />
-                              Board
-                            </Link>
-                            <Link
-                              href={`/projects?projectId=${proj._id}&view=Epics`}
-                              onClick={() => setMobile(false)}
-                              className={childClass(
-                                spaceChildActive("/projects", {
-                                  projectId: proj._id,
-                                  view: "Epics",
-                                })
-                              )}
-                            >
-                              <FolderKanban size={12} />
-                              Epics
-                            </Link>
-                            <Link
-                              href={`/projects?projectId=${proj._id}&view=Gantt`}
-                              onClick={() => setMobile(false)}
-                              className={childClass(
-                                spaceChildActive("/projects", {
-                                  projectId: proj._id,
-                                  view: "Gantt",
-                                })
-                              )}
-                            >
-                              <GanttChartSquare size={12} />
-                              Gantt
-                            </Link>
-                            <Link
                               href={`/calendar?projectId=${proj._id}`}
                               onClick={() => setMobile(false)}
                               className={childClass(isCalendarHere)}
@@ -567,14 +533,6 @@ function WorkspaceShellInner({
                             >
                               <BookOpen size={12} />
                               Docs
-                            </Link>
-                            <Link
-                              href="/team"
-                              onClick={() => setMobile(false)}
-                              className={childClass(false)}
-                            >
-                              <Users size={12} />
-                              Team
                             </Link>
 
                             {projectDocs.map((doc) => {
@@ -612,11 +570,19 @@ function WorkspaceShellInner({
                       className="mt-1 flex w-full items-center gap-2 rounded-lg border border-dashed border-slate-200 px-2.5 py-2 text-xs text-slate-500 hover:border-indigo-300 hover:text-indigo-600"
                     >
                       <Plus size={13} />
-                      New space
+                      New project
                     </button>
                   )}
                 </div>
               </div>
+
+              <Link
+                href="/calendar"
+                onClick={() => setMobile(false)}
+                className={`mb-3 flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs ${path === "/calendar" ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"}`}
+              >
+                <CalendarDays size={14} /> Calendar
+              </Link>
 
               {/* General / Knowledge Base Docs */}
               <div className="border-t border-slate-100 pt-3">
@@ -663,6 +629,31 @@ function WorkspaceShellInner({
                   </Link>
                 ))}
               </div>
+              <section className="mt-3 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setExpandedSections((current) => ({ ...current, people: !current.people }))}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  {expandedSections.people ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <Users size={14} /> People & Access
+                </button>
+                {expandedSections.people && (
+                  <div className="ml-5 mt-0.5 space-y-0.5 border-l border-slate-100 pl-2">
+                    <Link href="/team" onClick={() => setMobile(false)} className={`flex items-center gap-2 rounded-md px-2 py-1 text-[11px] ${path === "/team" ? "bg-slate-100 font-medium text-slate-900" : "text-slate-500 hover:bg-slate-50"}`}>
+                      <Users size={12} /> Team workload
+                    </Link>
+                    {user.role === "Super Admin" && (
+                      <Link href="/users" onClick={() => setMobile(false)} className={`flex items-center gap-2 rounded-md px-2 py-1 text-[11px] ${path === "/users" ? "bg-slate-100 font-medium text-slate-900" : "text-slate-500 hover:bg-slate-50"}`}>
+                        <Users size={12} /> User management
+                      </Link>
+                    )}
+                    <Link href="/settings" onClick={() => setMobile(false)} className={`flex items-center gap-2 rounded-md px-2 py-1 text-[11px] ${path === "/settings" ? "bg-slate-100 font-medium text-slate-900" : "text-slate-500 hover:bg-slate-50"}`}>
+                      <Settings size={12} /> Settings
+                    </Link>
+                  </div>
+                )}
+              </section>
             </div>
           </div>
         )}
@@ -697,7 +688,7 @@ function WorkspaceShellInner({
                 <button
                   type="button"
                   onClick={() => setTreeCollapsed(false)}
-                  title="Expand Spaces sidebar"
+                  title="Expand workspace sidebar"
                   className="hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 md:block"
                 >
                   <PanelLeftOpen size={16} />

@@ -26,6 +26,7 @@ export default async function ProjectsPage({
       <ProjectsWorkspace
         key={`${scope}:${projectId}`}
         userId={user.id}
+        userRole={user.role}
         initialProjectId={projectId}
         initialScope={scope}
         initialView={view}

@@ -5,7 +5,7 @@ import { requireUser } from "@/lib/auth";
 import { isSalesRep, projectVisibilityFilter } from "@/lib/project-access";
 
 export async function GET() {
-  try { const user = await requireUser(); await connectDB(); const projects = await Project.find({ status: "Active", ...projectVisibilityFilter(user) }).sort({ updatedAt: -1 }).lean(); return NextResponse.json(projects); }
+  try { const user = await requireUser(); await connectDB(); const statusFilter = isSalesRep(user) || user.role !== "Super Admin" ? { status: "Active" } : {}; const projects = await Project.find({ ...statusFilter, ...projectVisibilityFilter(user) }).sort({ updatedAt: -1 }).lean(); return NextResponse.json(projects); }
   catch (error) { return NextResponse.json({ error: String(error) }, { status: 401 }); }
 }
 
