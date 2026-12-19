@@ -756,21 +756,17 @@ export function ProjectsWorkspace({
             <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-1">
               {viewTabs.map((tab) => (
                 <button
-                  key={tab}
+                  key={tab.id}
                   type="button"
-                  onClick={() => setView(tab)}
+                  onClick={() => setView(tab.id)}
                   className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
-                    view === tab
+                    view === tab.id
                       ? "bg-white text-slate-900 shadow-xs"
                       : "text-slate-500 hover:text-slate-800"
                   }`}
                 >
-                  {tab === "Table" && <Table2 size={13} />}
-                  {tab === "Epics" && <FolderKanban size={13} />}
-                  {tab === "Gantt" && <GanttChartSquare size={13} />}
-                  {tab === "List" && <List size={13} />}
-                  {tab === "Kanban" && <Columns3 size={13} />}
-                  {tab === "Kanban" ? "Board" : tab}
+                  <tab.icon size={13} />
+                  {tab.label}
                 </button>
               ))}
             </div>
