@@ -13,7 +13,7 @@ export async function GET(_req: Request, context: Context) {
     const project = await Project.findById(id).populate("lists.tasks.comments.authorId", "name").populate("lists.tasks.activity.actorId", "name").lean();
     if (!project) return NextResponse.json({ error: "Project not found" }, { status: 404 });
     if (!canAccessProject(project, user)) return NextResponse.json({ error: "You do not have access to this project" }, { status: 403 });
-    for (const list of project.lists) { const task = list.tasks.find(item => String(item._id) === taskId); if (task) return NextResponse.json({ task, listId: String(list._id) }); }
+    for (const list of project.lists as Array<{ _id: unknown; tasks: Array<{ _id: unknown }> }>) { const task = list.tasks.find((item) => String(item._id) === taskId); if (task) return NextResponse.json({ task, listId: String(list._id) }); }
     return NextResponse.json({ error: "Task not found" }, { status: 404 });
   } catch (error) { return NextResponse.json({ error: String(error) }, { status: 401 }); }
 }

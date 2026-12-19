@@ -14,7 +14,7 @@ export async function GET() {
       Lead.find({ stage: { $nin: ["Won", "Lost"] }, ...( user.role === "Sales Rep" ? { assignedTo: user.id } : {} ) }).select("assignedTo estimatedValue").lean(),
     ]);
     const now = new Date(); now.setHours(0, 0, 0, 0); const week = new Date(now); week.setDate(week.getDate() + 7);
-    const tasks = projects.flatMap(project => (project.lists || []).flatMap(list => (list.tasks || []).map(task => ({ ...task, projectName: project.name, listName: list.name }))));
+    const tasks = (projects as unknown as Array<{ name: string; lists?: Array<{ name: string; tasks?: Array<{ assigneeId?: unknown; assigneeIds?: unknown[]; status?: string; dueDate?: Date; estHours?: number }> }> }>).flatMap((project) => (project.lists || []).flatMap((list) => (list.tasks || []).map((task) => ({ ...task, projectName: project.name, listName: list.name }))));
     const workload = users.map(user => {
       const assigned = tasks.filter(task => (String(task.assigneeId || "") === String(user._id) || (task.assigneeIds || []).some((id: unknown) => String(id) === String(user._id))) && task.status !== "Done");
       const overdue = assigned.filter(task => task.dueDate && new Date(task.dueDate) < now).length;
