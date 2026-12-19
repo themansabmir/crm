@@ -5,8 +5,9 @@ import { Prospect } from "@/lib/models";
 import { requireUser } from "@/lib/auth";
 
 const statuses = ["New", "Research & Prep", "Ready for Outreach", "Outreach Active", "Meeting Booked", "Dead / Disqualified"] as const;
+const assetSchema = z.array(z.object({ label: z.string().trim().min(1), url: z.url() })).optional();
 const intakeSchema = z.object({
-  companyName: z.string().trim().min(1), source: z.string().trim().min(1), status: z.enum(statuses).default("New"), comment: z.string().optional(),
+  companyName: z.string().trim().min(1), source: z.string().trim().optional(), status: z.enum(statuses).default("New"), comment: z.string().optional(), assets: assetSchema,
   fullName: z.string().optional(), phone: z.string().optional(), email: z.email().or(z.literal("")).optional(), designation: z.string().optional(), linkedIn: z.url().or(z.literal("")).optional(), website: z.url().or(z.literal("")).optional(), industry: z.string().optional(), location: z.string().optional(), requirementSummary: z.string().optional(), estimatedValue: z.coerce.number().nonnegative().optional(), assetUrl: z.url().or(z.literal("")).optional(),
 });
 

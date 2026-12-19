@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link"; import { usePathname, useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { AssetLinksField, readAssetLinks } from "@/components/asset-links-field";
 import { Activity, ArrowDownRight, BriefcaseBusiness, CalendarClock, Check, CircleAlert, ContactRound, LayoutDashboard, LogOut, Menu, Plus, Search, Settings, Users, X, ListTodo, CircleDollarSign, Rows3, Columns3, LoaderCircle, Building2, CalendarDays, BookOpen, type LucideIcon } from "lucide-react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/set-state-in-effect */
