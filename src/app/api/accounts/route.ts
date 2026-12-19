@@ -13,15 +13,16 @@ export async function GET(req: Request) {
     const filter = q ? { $or: ["name", "industry", "website"].map(field => ({ [field]: { $regex: escapeRegex(q), $options: "i" } })) } : {};
     const accounts = await Account.find(filter).populate("ownerId", "name").sort({ updatedAt: -1 }).limit(500).lean();
     const companyNames = accounts.map(account => account.name);
+    const accountIds = accounts.map(account => account._id);
     const [contacts, leads] = await Promise.all([
-      Contact.find({ companyName: { $in: companyNames } }).select("name email companyName").lean(),
-      Lead.find({ companyName: { $in: companyNames } }).select("title leadId stage estimatedValue companyName").lean(),
+      Contact.find({ $or: [{ accountId: { $in: accountIds } }, { accountId: null, companyName: { $in: companyNames } }] }).select("name email companyName accountId").lean(),
+      Lead.find({ $or: [{ accountId: { $in: accountIds } }, { accountId: null, companyName: { $in: companyNames } }] }).select("title leadId stage estimatedValue companyName accountId").lean(),
     ]);
     const key = (value: string) => value.trim().toLowerCase();
     return NextResponse.json(accounts.map(account => ({
       ...account,
-      contacts: contacts.filter(contact => key(contact.companyName || "") === key(account.name)),
-      deals: leads.filter(lead => key(lead.companyName || "") === key(account.name)),
+      contacts: contacts.filter(contact => String(contact.accountId || "") === String(account._id) || (!contact.accountId && key(contact.companyName || "") === key(account.name))),
+      deals: leads.filter(lead => String(lead.accountId || "") === String(account._id) || (!lead.accountId && key(lead.companyName || "") === key(account.name))),
     })));
   } catch (error) { return NextResponse.json({ error: String(error) }, { status: 401 }); }
 }
