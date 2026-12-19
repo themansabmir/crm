@@ -1,57 +1,2460 @@
 "use client";
-import { useCallback, useEffect, useState } from "react";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Archive, Check, ChevronDown, Circle, Columns3, FileText, List, MoreHorizontal, Pencil, Plus, Rows3, Search, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  Archive,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  Columns3,
+  ExternalLink,
+  FileText,
+  FolderKanban,
+  GanttChartSquare,
+  Layers,
+  List,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  Search,
+  Table2,
+  Trash2,
+  Zap,
+} from "lucide-react";
 import { TaskDrawer } from "@/components/task-drawer";
 
-type Task = { _id: string; code: string; title: string; description?: string; status: string; priority: string; assigneeId?: string; parentId?: string; dependsOn?: string[]; startDate?: string; dueDate?: string; estHours?: number; actualHours?: number; progress?: number; type: string };
-type Project = { _id: string; name: string; description?: string; lists: { _id: string; name: string; tasks: Task[] }[] };
+type Task = {
+  _id: string;
+  code: string;
+  title: string;
+  description?: string;
+  status: string;
+  priority: string;
+  assigneeId?: string;
+  parentId?: string;
+  dependsOn?: string[];
+  startDate?: string;
+  dueDate?: string;
+  estHours?: number;
+  actualHours?: number;
+  progress?: number;
+  type: "epic" | "task" | "subtask" | string;
+};
+
+type ProjectList = {
+  _id: string;
+  name: string;
+  tasks: Task[];
+};
+
+type Project = {
+  _id: string;
+  name: string;
+  description?: string;
+  lists: ProjectList[];
+};
+
 type Member = { _id: string; name: string };
+type WorkspaceView = "Table" | "Epics" | "Gantt" | "List" | "Kanban";
+
+type EnrichedTask = Task & {
+  projectId: string;
+  projectName: string;
+  listId: string;
+  listName: string;
+};
+
 const statuses = ["To Do", "In Progress", "Review", "Blocked", "Done"];
 const priorities = ["Urgent", "High", "Normal", "Low"];
-async function request(url: string, method = "GET", data?: object) { const response = await fetch(url, { method, headers: data ? { "Content-Type": "application/json" } : undefined, body: data ? JSON.stringify(data) : undefined }); const result = await response.json(); if (!response.ok) throw new Error(result.error || "Request failed"); return result; }
+const statusTone: Record<string, string> = {
+  "To Do": "bg-slate-400",
+  "In Progress": "bg-sky-500",
+  Review: "bg-violet-500",
+  Blocked: "bg-rose-500",
+  Done: "bg-emerald-500",
+};
+const viewTabs: Array<{
+  id: WorkspaceView;
+  label: string;
+  icon: typeof Table2;
+}> = [
+  { id: "Table", label: "List", icon: List },
+  { id: "Kanban", label: "Board", icon: Columns3 },
+  { id: "Epics", label: "Epics", icon: FolderKanban },
+  { id: "Gantt", label: "Gantt", icon: GanttChartSquare },
+];
 
-export function ProjectsWorkspace({ userId }: { userId: string }) {
-  const [projects, setProjects] = useState<Project[]>([]); const [users, setUsers] = useState<Member[]>([]); const [selected, setSelected] = useState(""); const [activeTask, setActiveTask] = useState<{ listId: string; taskId: string } | null>(null); const [view, setView] = useState<"List" | "Table" | "Kanban" | "Gantt">("List"); const [search, setSearch] = useState(""); const [columns, setColumns] = useState<string[]>(["status", "priority", "assignee", "dueDate"]); const [sort, setSort] = useState<Array<{ key: string; direction: "asc" | "desc" }>>([]); const [loadedViewScope, setLoadedViewScope] = useState(""); const [busy, setBusy] = useState(false); const [message, setMessage] = useState("");
-  const load = useCallback(async () => { try { const [data, team] = await Promise.all([request("/api/projects"), request("/api/team")]); setProjects(data); setUsers(team); setSelected(current => current || data[0]?._id || ""); } catch (error) { setMessage((error as Error).message); } }, []);
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => { if (!selected) return; let current = true; setLoadedViewScope(""); request(`/api/view-configs?scopeType=project&scopeId=${encodeURIComponent(selected)}`).then(config => { if (!current) return; if (["List", "Table", "Kanban", "Gantt"].includes(config.activeView)) setView(config.activeView); setSearch(String(config.filters?.search || "")); setColumns(Array.isArray(config.columns) && config.columns.length ? config.columns : ["status", "priority", "assignee", "dueDate"]); setSort(Array.isArray(config.sort) ? config.sort : []); setLoadedViewScope(selected); }).catch(error => { if (current) { setMessage((error as Error).message); setLoadedViewScope(selected); } }); return () => { current = false; }; }, [selected, userId]);
-  useEffect(() => { if (!selected || loadedViewScope !== selected) return; const timer = window.setTimeout(() => { void request("/api/view-configs", "PUT", { scopeType: "project", scopeId: selected, activeView: view, filters: { search }, sort, columns }).catch(error => setMessage((error as Error).message)); }, 300); return () => window.clearTimeout(timer); }, [selected, loadedViewScope, view, search, sort, columns]);
-  const project = projects.find(item => item._id === selected);
-  async function mutate(id: string, data: object) { setBusy(true); try { await request(`/api/projects/${id}`, "PATCH", data); await load(); } catch (error) { setMessage((error as Error).message); } finally { setBusy(false); } }
-  async function createProject() { const name = prompt("Project name"); if (!name?.trim()) return; setBusy(true); try { const created = await request("/api/projects", "POST", { name }); await load(); setSelected(created._id); } catch (error) { setMessage((error as Error).message); } finally { setBusy(false); } }
-  async function addTask(listId: string, type = "task", parentId?: string) { const title = prompt(type === "epic" ? "Epic title" : parentId ? "Subtask title" : "Task title"); if (!title?.trim() || !project) return; await mutate(project._id, { action: "addTask", listId, title, type, parentId }); }
-  async function addList() { const name = prompt("List name"); if (!name?.trim() || !project) return; await mutate(project._id, { action: "addList", name }); }
-  async function renameList(listId: string, currentName: string) { const name = prompt("List name", currentName); if (!name?.trim() || !project) return; await mutate(project._id, { action: "renameList", listId, name }); }
-  async function renameProject() { const name = prompt("Project name", project?.name); if (!name?.trim() || !project) return; await mutate(project._id, { action: "rename", name }); }
-  async function archiveProject() { if (!project || !confirm(`Archive ${project.name}?`)) return; setBusy(true); try { await request(`/api/projects/${project._id}`, "PATCH", { action: "archive" }); setSelected(""); await load(); } catch (error) { setMessage((error as Error).message); } finally { setBusy(false); } }
-  function toggleSort(key: string, append = false) { setSort(current => { const currentRule = current.find(rule => rule.key === key); const direction = currentRule?.direction === "asc" ? "desc" : "asc"; const rest = current.filter(rule => rule.key !== key); return append ? [...rest, { key, direction }] : [{ key, direction }]; }); }
-  function toggleColumn(key: string) { setColumns(current => current.includes(key) ? current.filter(column => column !== key) : [...current, key]); }
-  function exportTasks(format: "csv" | "json") { const rows = (project?.lists || []).flatMap(list => list.tasks.map(task => ({ list: list.name, code: task.code, title: task.title, status: task.status, priority: task.priority, assignee: users.find(user => user._id === task.assigneeId)?.name || "", startDate: task.startDate || "", dueDate: task.dueDate || "", estimatedHours: task.estHours || 0, actualHours: task.actualHours || 0 }))); const data = format === "json" ? JSON.stringify(rows, null, 2) : [Object.keys(rows[0] || { list: "", code: "", title: "", status: "", priority: "", assignee: "", startDate: "", dueDate: "", estimatedHours: "", actualHours: "" }).join(","), ...rows.map(row => Object.values(row).map(value => { const text = String(value); return `"${(/^[=+@-]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`; }).join(","))].join("\n"); const blob = new Blob([data], { type: format === "json" ? "application/json" : "text/csv" }); const url = URL.createObjectURL(blob); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${project?.name || "tasks"}.${format}`; anchor.click(); URL.revokeObjectURL(url); }
-  const filteredLists = (project?.lists || []).map(list => ({ ...list, tasks: list.tasks.filter(task => `${task.title} ${task.code} ${task.status}`.toLowerCase().includes(search.toLowerCase())).slice().sort((a, b) => { for (const rule of sort) { const left = String((a as unknown as Record<string, unknown>)[rule.key] || ""); const right = String((b as unknown as Record<string, unknown>)[rule.key] || ""); const compared = left.localeCompare(right, undefined, { numeric: true }); if (compared) return rule.direction === "asc" ? compared : -compared; } return 0; }) }));
-  return <div className="min-h-[calc(100vh-124px)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-    <div className="flex min-h-[calc(100vh-126px)]">
-      <aside className="hidden w-64 shrink-0 border-r border-slate-100 bg-slate-50/70 p-4 md:block"><div className="mb-5 flex items-center justify-between"><div><p className="text-[10px] font-semibold uppercase tracking-[.15em] text-slate-400">Workspace</p><h2 className="mt-1 text-sm font-semibold text-slate-800">Projects</h2></div><button onClick={createProject} disabled={busy} title="New project" className="rounded-lg p-2 text-indigo-600 hover:bg-indigo-50"><Plus size={17}/></button></div><div className="space-y-1">{projects.map((item, index) => <button key={item._id} onClick={() => setSelected(item._id)} className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm ${selected === item._id ? "bg-indigo-100/70 font-medium text-indigo-800" : "text-slate-600 hover:bg-white"}`}><span className={`flex h-6 w-6 items-center justify-center rounded-md text-xs ${["bg-violet-100 text-violet-700", "bg-emerald-100 text-emerald-700", "bg-amber-100 text-amber-700"][index % 3]}`}>P</span><span className="truncate">{item.name}</span><span className="ml-auto text-xs text-slate-400">{item.lists.reduce((count, list) => count + list.tasks.length, 0)}</span></button>)}{!projects.length && <p className="px-3 py-4 text-xs leading-5 text-slate-500">Create your first project to organize delivery work.</p>}</div><button onClick={createProject} className="mt-3 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-slate-500 hover:bg-white hover:text-indigo-600"><Plus size={14}/>New project</button></aside>
-      <section className="min-w-0 flex-1">
-        {!project ? <div className="flex h-full min-h-[480px] flex-col items-center justify-center p-8 text-center"><div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600"><Rows3 size={25}/></div><h2 className="mt-4 text-lg font-semibold text-slate-900">Your work, in one place</h2><p className="mt-1 max-w-sm text-sm text-slate-500">Create a project to start organizing lists, tasks, and delivery milestones.</p><button onClick={createProject} className="mt-5 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-indigo-700"><Plus size={16}/>Create a project</button></div> : <>
-          <div className="border-b border-slate-100 px-5 py-5 md:px-7"><div className="flex items-center gap-2 text-xs text-slate-400"><Link href="/" className="hover:text-indigo-600">Home</Link><span>/</span><span>Projects</span><span>/</span><span className="text-slate-600">{project.name}</span></div><div className="mt-4 flex flex-wrap items-end justify-between gap-4"><div><h1 className="text-2xl font-semibold tracking-tight text-slate-900">{project.name}</h1><p className="mt-1 text-sm text-slate-500">Plan and track work across your project lists.</p></div><div className="flex gap-2"><button aria-label="Rename project" title="Rename project" onClick={renameProject} className="rounded-lg border border-slate-200 p-2.5 text-slate-500 hover:bg-slate-50"><MoreHorizontal size={16}/></button><button aria-label="Archive project" title="Archive project" onClick={archiveProject} className="rounded-lg border border-slate-200 p-2.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"><Archive size={16}/></button><Link href={`/docs?projectId=${project._id}`} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"><FileText size={15}/>Docs</Link><button onClick={addList} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3.5 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50"><Plus size={16}/>Add list</button></div></div><div className="mt-5 flex flex-wrap items-center justify-between gap-3"><div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">{(["List", "Kanban", "Gantt", "Table"] as const).map(tab => <button key={tab} onClick={() => setView(tab)} className={`inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium ${view === tab ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>{tab === "List" ? <List size={14}/> : tab === "Kanban" ? <Columns3 size={14}/> : <Rows3 size={14}/>}{tab}</button>)}</div><label className="relative"><Search size={15} className="absolute left-3 top-2.5 text-slate-400"/><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search tasks" className="w-52 rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-400"/></label>{view === "Table" && <div className="flex items-center gap-1"><details className="relative"><summary className="cursor-pointer list-none rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-600">Columns</summary><div className="absolute right-0 z-20 mt-1 w-36 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">{[["status", "Status"], ["priority", "Priority"], ["assignee", "Assignee"], ["dueDate", "Due date"]].map(([key, label]) => <label key={key} className="flex items-center gap-2 rounded px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50"><input type="checkbox" checked={columns.includes(key)} onChange={() => toggleColumn(key)} className="accent-indigo-600"/>{label}</label>)}</div></details><button onClick={() => exportTasks("csv")} className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-600 hover:bg-slate-50">CSV</button><button onClick={() => exportTasks("json")} className="rounded-lg border border-slate-200 px-2.5 py-2 text-xs text-slate-600 hover:bg-slate-50">JSON</button></div>}</div></div>
-          <div className="p-5 md:p-7">{view === "Gantt" ? <ProjectGantt lists={filteredLists} update={(listId, taskId, data) => mutate(project._id, { action: "updateTask", listId, taskId, ...data })} /> : view === "Kanban" ? <div className="flex gap-4 overflow-x-auto pb-3">{statuses.map(status => { const cards = filteredLists.flatMap(list => list.tasks.filter(task => task.status === status).map(task => ({ ...task, listId: list._id, listName: list.name }))); return <div key={status} className="w-64 shrink-0 rounded-xl bg-slate-50 p-3"><div className="mb-3 flex items-center justify-between"><h2 className="text-xs font-semibold text-slate-700">{status}</h2><span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-slate-500">{cards.length}</span></div><div className="space-y-2">{cards.map(task => <article key={task._id} className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm"><p className="text-[10px] text-slate-400">{task.code} · {task.listName}</p><p className="mt-1.5 text-sm font-medium text-slate-800">{task.title}</p><div className="mt-3 flex items-center justify-between"><span className={`text-[10px] ${task.priority === "Urgent" || task.priority === "High" ? "text-rose-600" : "text-slate-400"}`}>{task.priority}</span><select aria-label={`Move ${task.title}`} value={task.status} onChange={e => mutate(project._id, { action: "updateTask", listId: task.listId, taskId: task._id, status: e.target.value })} className="max-w-28 rounded border border-slate-200 bg-white px-1.5 py-1 text-[10px]">{statuses.map(option => <option key={option}>{option}</option>)}</select></div></article>)}<div className="rounded-lg border border-dashed border-slate-200 bg-white/50 p-2"><select aria-label={`Add task in ${status}`} defaultValue="" onChange={e => { if (e.target.value) { void mutate(project._id, { action: "addTask", listId: e.target.value, title: prompt("Task title") || "", status }); e.target.value = ""; } }} className="w-full bg-transparent text-xs text-slate-500"><option value="">+ Add task</option>{project.lists.map(list => <option key={list._id} value={list._id}>{list.name}</option>)}</select></div></div></div>})}</div> : <div className="space-y-5">{filteredLists.map(list => <div key={list._id} className="overflow-hidden rounded-xl border border-slate-200"><div className="flex items-center justify-between bg-slate-50/80 px-4 py-3"><div className="flex items-center gap-2"><ChevronDown size={15} className="text-slate-400"/><h2 className="text-sm font-semibold text-slate-800">{list.name}</h2><span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] text-slate-500">{list.tasks.length}</span><button onClick={() => renameList(list._id, list.name)} aria-label={`Rename ${list.name}`} className="rounded p-1 text-slate-400 hover:bg-white hover:text-indigo-600"><Pencil size={12}/></button></div><button onClick={() => addTask(list._id, "epic")} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-indigo-500 hover:bg-white"><Plus size={13}/>Epic</button><button onClick={() => addTask(list._id)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-slate-500 hover:bg-white hover:text-indigo-600"><Plus size={14}/>Add task</button></div>{view === "List" ? <div className="divide-y divide-slate-100">{list.tasks.map(task => <TaskRow key={task._id} task={task} users={users} onOpen={() => setActiveTask({ listId: list._id, taskId: task._id })} addSubtask={() => void addTask(list._id, "subtask", task._id)} save={data => mutate(project._id, { action: "updateTask", listId: list._id, taskId: task._id, ...data })} remove={() => { if (confirm(`Delete ${task.title}?`)) void mutate(project._id, { action: "deleteTask", listId: list._id, taskId: task._id }); }}/>)}<button onClick={() => addTask(list._id)} className="flex w-full items-center gap-2 px-4 py-3 text-left text-xs text-slate-400 hover:bg-slate-50 hover:text-indigo-600"><Plus size={14}/>Add a task</button></div> : <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-left text-xs"><thead className="border-b border-slate-100 text-[10px] uppercase tracking-wider text-slate-400"><tr><th className="px-4 py-3 font-medium">Task</th><th className="px-4 py-3 font-medium">Status</th><th className="px-4 py-3 font-medium">Priority</th><th className="px-4 py-3 font-medium">Due date</th></tr></thead><tbody className="divide-y divide-slate-100">{list.tasks.map(task => <tr key={task._id} className="hover:bg-slate-50"><td className="px-4 py-3"><span className="mr-3 font-mono text-[10px] text-slate-400">{task.code}</span><span className="font-medium text-slate-700">{task.title}</span></td><td className="px-4 py-3"><select value={task.status} onChange={e => mutate(project._id, { action: "updateTask", listId: list._id, taskId: task._id, status: e.target.value })} className="rounded-md border border-slate-200 bg-white px-2 py-1">{statuses.map(status => <option key={status}>{status}</option>)}</select></td><td className="px-4 py-3"><select value={task.priority} onChange={e => mutate(project._id, { action: "updateTask", listId: list._id, taskId: task._id, priority: e.target.value })} className="rounded-md border border-slate-200 bg-white px-2 py-1">{priorities.map(priority => <option key={priority}>{priority}</option>)}</select></td><td className="px-4 py-3 text-slate-500">{task.dueDate ? new Date(task.dueDate).toLocaleDateString("en-IN") : "—"}</td></tr>)}</tbody></table>{!list.tasks.length && <p className="px-4 py-6 text-center text-xs text-slate-400">No tasks in this list yet.</p>}</div>}</div>)}{!filteredLists.length && <div className="rounded-xl border border-dashed border-slate-200 py-12 text-center"><p className="text-sm text-slate-500">No lists yet</p><button onClick={addList} className="mt-2 text-xs font-medium text-indigo-600">Add your first list</button></div>}</div>}</div>
-        </>}
-      </section>
-    </div>{message && <div role="status" className="fixed bottom-5 right-5 z-20 max-w-sm rounded-lg bg-slate-900 px-4 py-3 text-sm text-white shadow-lg">{message}<button className="ml-4 text-slate-300" onClick={() => setMessage("")}>Dismiss</button></div>}{busy && <div className="sr-only" aria-live="polite">Saving changes</div>}{activeTask && project && <TaskDrawer projectId={project._id} listId={activeTask.listId} taskId={activeTask.taskId} members={users} tasks={project.lists.flatMap(list => list.tasks.map(task => ({ _id: task._id, code: task.code, title: task.title, status: task.status })))} onClose={() => setActiveTask(null)} onChanged={() => void load()}/>}</div>;
+async function request(url: string, method = "GET", data?: object) {
+  const response = await fetch(url, {
+    method,
+    headers: data ? { "Content-Type": "application/json" } : undefined,
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Request failed");
+  return result;
 }
 
-function TaskRow({ task, users, onOpen, addSubtask, save, remove }: { task: Task; users: Member[]; onOpen: () => void; addSubtask: () => void; save: (data: object) => void; remove: () => void }) {
-  const [editing, setEditing] = useState(false); const [title, setTitle] = useState(task.title);
-  const statusTone: Record<string, string> = { "To Do": "text-slate-500", "In Progress": "text-blue-600", Review: "text-violet-600", Blocked: "text-rose-600", Done: "text-emerald-600" };
-  return <div className={`group flex flex-wrap items-center gap-3 px-4 py-2.5 hover:bg-slate-50/70 ${task.type === "subtask" ? "pl-10" : ""}`}><button aria-label={`Set ${task.title} to done`} onClick={() => save({ status: task.status === "Done" ? "To Do" : "Done" })} className={task.status === "Done" ? "text-emerald-500" : "text-slate-300 hover:text-indigo-500"}>{task.status === "Done" ? <Check size={16}/> : <Circle size={16}/>}</button><span className="w-20 shrink-0 font-mono text-[10px] text-slate-400">{task.code}</span><button onClick={() => setEditing(true)} aria-label={`Edit ${task.title}`} className="rounded p-1 text-slate-300 opacity-0 transition hover:bg-slate-100 hover:text-slate-600 group-hover:opacity-100"><Pencil size={12}/></button>{editing ? <input autoFocus value={title} onChange={e => setTitle(e.target.value)} onBlur={() => { setEditing(false); if (title.trim() && title !== task.title) save({ title: title.trim() }); }} onKeyDown={e => e.key === "Enter" && e.currentTarget.blur()} className="min-w-32 flex-1 rounded border border-indigo-200 px-2 py-1 text-sm outline-none"/> : <button onClick={onOpen} className={`min-w-32 flex-1 truncate text-left text-sm ${task.status === "Done" ? "text-slate-400 line-through" : "text-slate-700"}`}>{task.title}</button>}<select aria-label="Task status" value={task.status} onChange={e => save({ status: e.target.value })} className={`rounded-md border-0 bg-transparent px-2 py-1 text-xs font-medium ${statusTone[task.status]}`}>{statuses.map(status => <option key={status}>{status}</option>)}</select><select aria-label="Task priority" value={task.priority} onChange={e => save({ priority: e.target.value })} className={`w-24 rounded-md border-0 bg-transparent px-2 py-1 text-xs ${task.priority === "Urgent" || task.priority === "High" ? "text-rose-600" : "text-slate-500"}`}>{priorities.map(priority => <option key={priority}>{priority}</option>)}</select><select aria-label="Task assignee" value={task.assigneeId || ""} onChange={event => save({ assigneeId: event.target.value })} className="max-w-28 rounded-md border-0 bg-transparent px-2 py-1 text-xs text-slate-500"><option value="">Unassigned</option>{users.map(user => <option key={user._id} value={user._id}>{user.name}</option>)}</select>{task.type !== "subtask" && <button onClick={addSubtask} aria-label={`Add subtask to ${task.title}`} className="rounded p-1 text-slate-300 opacity-0 transition hover:bg-indigo-50 hover:text-indigo-600 group-hover:opacity-100"><Plus size={13}/></button>}<button onClick={remove} aria-label={`Delete ${task.title}`} className="rounded p-1 text-slate-300 opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100"><Trash2 size={13}/></button><span className="hidden w-24 text-right text-[11px] text-slate-400 sm:block">{task.dueDate ? new Date(task.dueDate).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : ""}</span></div>;
+function parseView(raw?: string): WorkspaceView {
+  if (raw === "List") return "Table";
+  if (
+    raw === "Table" ||
+    raw === "Epics" ||
+    raw === "Gantt" ||
+    raw === "Kanban"
+  ) {
+    return raw;
+  }
+  return "Table";
 }
 
-function ProjectGantt({ lists, update }: { lists: Project["lists"]; update: (listId: string, taskId: string, data: object) => void }) {
-  const origin = new Date(); origin.setDate(1); origin.setHours(0, 0, 0, 0);
-  const days = Array.from({ length: 42 }, (_, index) => new Date(origin.getFullYear(), origin.getMonth(), index + 1));
-  const offset = (value?: string) => { if (!value) return -1; const date = new Date(value); date.setHours(0, 0, 0, 0); return Math.round((date.getTime() - origin.getTime()) / 86400000); };
-  const current = new Date(); const today = offset(`${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, "0")}-${String(current.getDate()).padStart(2, "0")}`);
-  return <div className="overflow-hidden rounded-xl border border-slate-200 bg-white"><div className="overflow-x-auto"><div className="min-w-[1320px]"><div className="flex border-b border-slate-100 bg-slate-50/70"><div className="sticky left-0 z-[1] w-[310px] shrink-0 border-r border-slate-100 bg-slate-50/70 px-4 py-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Task · Start · Due</div><div className="grid flex-1" style={{ gridTemplateColumns: "repeat(42, minmax(24px, 1fr))" }}>{days.map((day, index) => <div key={index} className={`border-r border-slate-100 py-2 text-center text-[9px] ${day.getDate() === 1 ? "font-semibold text-slate-700" : "text-slate-400"}`}>{day.getDate() === 1 ? day.toLocaleDateString("en-IN", { month: "short" }) : day.getDate() % 5 === 0 ? day.getDate() : ""}</div>)}</div></div>{lists.map(list => <div key={list._id}><div className="sticky left-0 z-[1] border-b border-slate-100 bg-indigo-50/50 px-4 py-2 text-[11px] font-semibold text-indigo-800">{list.name}</div>{list.tasks.map(task => { const start = offset(task.startDate || task.dueDate); const finish = Math.max(start, offset(task.dueDate || task.startDate)); const visible = start >= 0 && start < 42; const left = Math.max(0, start); const right = Math.min(42, finish + 1); const milestone = Boolean(task.dueDate && !task.startDate); return <div key={task._id} className="flex h-12 border-b border-slate-100 last:border-0"><div className="sticky left-0 z-[1] flex w-[310px] shrink-0 items-center gap-2 border-r border-slate-100 bg-white px-3"><span className="w-16 shrink-0 font-mono text-[9px] text-slate-400">{task.code}</span><span title={task.title} className="min-w-0 flex-1 truncate text-[11px] font-medium text-slate-700">{task.title}</span><input aria-label={`${task.title} start date`} type="date" value={task.startDate?.slice(0, 10) || ""} onChange={event => update(list._id, task._id, { startDate: event.target.value })} className="w-[106px] rounded border border-slate-100 px-1 py-1 text-[9px] text-slate-500"/><input aria-label={`${task.title} due date`} type="date" value={task.dueDate?.slice(0, 10) || ""} onChange={event => update(list._id, task._id, { dueDate: event.target.value })} className="w-[106px] rounded border border-slate-100 px-1 py-1 text-[9px] text-slate-500"/></div><div className="relative grid flex-1" style={{ gridTemplateColumns: "repeat(42, minmax(24px, 1fr))" }}>{days.map((_, index) => <div key={index} className="border-r border-slate-100"/>)}{today >= 0 && today < 42 && <div className="pointer-events-none absolute bottom-0 top-0 z-[1] w-px bg-rose-400" style={{ left: `${((today + 0.5) / 42) * 100}%` }}/>}{visible && (milestone ? <span title={`${task.title} milestone`} className="absolute top-[15px] z-[2] text-[13px] leading-none text-indigo-600" style={{ left: `${((left + 0.5) / 42) * 100}%`, transform: "translateX(-50%)" }}>◆</span> : <div title={`${task.title}: ${task.status}`} className={`absolute top-[15px] z-[2] h-3 rounded-full ${task.status === "Done" ? "bg-emerald-400" : task.status === "Blocked" ? "bg-rose-400" : "bg-indigo-400"}`} style={{ left: `${(left / 42) * 100}%`, width: `${(Math.max(1, right - left) / 42) * 100}%` }}/>)}</div></div>; })}</div>)}</div></div><div className="flex items-center gap-4 border-t border-slate-100 px-4 py-3 text-[10px] text-slate-500"><span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-full bg-indigo-400"/>Task duration</span><span className="inline-flex items-center gap-1 text-indigo-600">◆ <span className="text-slate-500">Due date milestone</span></span><span className="inline-flex items-center gap-1"><i className="h-3 w-px bg-rose-400"/>Today</span><span className="ml-auto">{origin.toLocaleDateString("en-IN", { month: "long", year: "numeric" })}</span></div></div>;
+function getEpicProgress(epic: Task, allProjectTasks: Task[]) {
+  const children = allProjectTasks.filter(
+    (t) => String(t.parentId || "") === String(epic._id)
+  );
+  if (!children.length) {
+    const pct = epic.status === "Done" ? 100 : epic.progress || 0;
+    return { doneCount: epic.status === "Done" ? 1 : 0, total: 0, pct };
+  }
+  const doneCount = children.filter((c) => c.status === "Done").length;
+  const pct = Math.round((doneCount / children.length) * 100);
+  return { doneCount, total: children.length, pct };
 }
 
+export function ProjectsWorkspace({
+  userId,
+  initialProjectId = "",
+  initialScope = "project",
+  initialView = "",
+}: {
+  userId: string;
+  initialProjectId?: string;
+  initialScope?: "project" | "all";
+  initialView?: string;
+}) {
+  const router = useRouter();
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [users, setUsers] = useState<Member[]>([]);
+  const [scope, setScope] = useState<"project" | "all">(initialScope);
+  const [selected, setSelected] = useState(initialProjectId);
+  const [view, setView] = useState<WorkspaceView>(() =>
+    parseView(initialView)
+  );
+
+  const syncUrl = useCallback(
+    (next: { scope?: "project" | "all"; projectId?: string; view?: WorkspaceView }) => {
+      const nextScope = next.scope ?? scope;
+      const nextProject = next.projectId ?? selected;
+      const nextView = next.view ?? view;
+      const params = new URLSearchParams();
+      if (nextScope === "all") {
+        params.set("scope", "all");
+      } else if (nextProject) {
+        params.set("projectId", nextProject);
+      }
+      params.set("view", nextView);
+      router.replace(`/projects?${params.toString()}`, { scroll: false });
+    },
+    [router, scope, selected, view]
+  );
+
+  const [activeTask, setActiveTask] = useState<{
+    projectId: string;
+    listId: string;
+    taskId: string;
+  } | null>(null);
+
+  // Filters
+  const [search, setSearch] = useState("");
+  const [filterProjectId, setFilterProjectId] = useState("");
+  const [filterEpicId, setFilterEpicId] = useState("");
+  const [filterStatus, setFilterStatus] = useState("");
+  const [columns, setColumns] = useState<string[]>([
+    "type",
+    "parent",
+    "status",
+    "priority",
+    "assignee",
+    "startDate",
+    "dueDate",
+  ]);
+  const [sort, setSort] = useState<
+    Array<{ key: string; direction: "asc" | "desc" }>
+  >([]);
+  const [loadedViewScope, setLoadedViewScope] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+
+  // Inline creation state (no window.prompt!)
+
+  const [creatingProjectInline, setCreatingProjectInline] = useState(false);
+  const [newProjectTitle, setNewProjectTitle] = useState("");
+  const [creatingListInline, setCreatingListInline] = useState(false);
+  const [newListTitle, setNewListTitle] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const [data, team] = await Promise.all([
+        request("/api/projects"),
+        request("/api/team"),
+      ]);
+      setProjects(data);
+      setUsers(team);
+      setSelected((current) => {
+        if (
+          current &&
+          data.some((p: Project) => p._id === current)
+        ) {
+          return current;
+        }
+        return data[0]?._id || "";
+      });
+    } catch (error) {
+      setMessage((error as Error).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [load]);
+
+  // Load saved view config only when in single-project mode without explicit ?view=
+  useEffect(() => {
+    if (scope !== "project" || !selected) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      if (!current) return;
+      setLoadedViewScope("");
+      request(
+        `/api/view-configs?scopeType=project&scopeId=${encodeURIComponent(selected)}`
+      )
+        .then((config) => {
+          if (!current) return;
+          if (!initialView && config.activeView) {
+            setView(parseView(config.activeView));
+          }
+          if (config.filters?.search) setSearch(String(config.filters.search));
+          if (Array.isArray(config.columns) && config.columns.length) {
+            setColumns(config.columns);
+          }
+          if (Array.isArray(config.sort)) setSort(config.sort);
+          setLoadedViewScope(selected);
+        })
+        .catch(() => {
+          if (current) setLoadedViewScope(selected);
+        });
+    }, 0);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [selected, scope, userId, initialView]);
+
+  useEffect(() => {
+    if (scope !== "project" || !selected || loadedViewScope !== selected) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void request("/api/view-configs", "PUT", {
+        scopeType: "project",
+        scopeId: selected,
+        activeView: view,
+        filters: { search },
+        sort,
+        columns,
+      }).catch(() => {});
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [scope, selected, loadedViewScope, view, search, sort, columns]);
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(""), 4000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+
+  const project = projects.find((item) => item._id === selected) || null;
+  const activeProjects = useMemo(() => {
+    if (scope === "all") {
+      return filterProjectId
+        ? projects.filter((p) => p._id === filterProjectId)
+        : projects;
+    }
+    return project ? [project] : [];
+  }, [scope, projects, project, filterProjectId]);
+
+  const allEnrichedTasks = useMemo<EnrichedTask[]>(() => {
+    return activeProjects.flatMap((proj) =>
+      (proj.lists || []).flatMap((list) =>
+        (list.tasks || []).map((task) => ({
+          ...task,
+          projectId: proj._id,
+          projectName: proj.name,
+          listId: list._id,
+          listName: list.name,
+        }))
+      )
+    );
+  }, [activeProjects]);
+
+  const epicsByProject = useMemo(() => {
+    const map = new Map<string, EnrichedTask[]>();
+    for (const proj of projects) {
+      const epics = (proj.lists || []).flatMap((list) =>
+        (list.tasks || [])
+          .filter((t) => t.type === "epic")
+          .map((t) => ({
+            ...t,
+            projectId: proj._id,
+            projectName: proj.name,
+            listId: list._id,
+            listName: list.name,
+          }))
+      );
+      map.set(proj._id, epics);
+    }
+    return map;
+  }, [projects]);
+
+  const allVisibleEpics = useMemo(() => {
+    return activeProjects.flatMap(
+      (proj) => epicsByProject.get(proj._id) || []
+    );
+  }, [activeProjects, epicsByProject]);
+
+  const filteredTasks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allEnrichedTasks
+      .filter((task) => {
+        if (filterStatus && task.status !== filterStatus) return false;
+        if (
+          filterEpicId &&
+          task._id !== filterEpicId &&
+          String(task.parentId || "") !== filterEpicId
+        ) {
+          return false;
+        }
+        if (q) {
+          const hay = `${task.title} ${task.code} ${task.status} ${task.projectName}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .slice()
+      .sort((a, b) => {
+        for (const rule of sort) {
+          const left = String(
+            (a as unknown as Record<string, unknown>)[rule.key] || ""
+          );
+          const right = String(
+            (b as unknown as Record<string, unknown>)[rule.key] || ""
+          );
+          const compared = left.localeCompare(right, undefined, {
+            numeric: true,
+          });
+          if (compared) return rule.direction === "asc" ? compared : -compared;
+        }
+        return 0;
+      });
+  }, [allEnrichedTasks, filterStatus, filterEpicId, search, sort]);
+
+  async function mutate(id: string, data: object, successMsg?: string) {
+    setBusy(true);
+    try {
+      await request(`/api/projects/${id}`, "PATCH", data);
+      await load();
+      window.dispatchEvent(new Event("elq:workspace-refresh"));
+      if (successMsg) setMessage(successMsg);
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createProject(name: string) {
+    if (!name.trim()) return;
+    setBusy(true);
+    try {
+      const created = await request("/api/projects", "POST", {
+        name: name.trim(),
+      });
+      setNewProjectTitle("");
+      setCreatingProjectInline(false);
+      setScope("project");
+      setSelected(created._id);
+      await load();
+      window.dispatchEvent(new Event("elq:workspace-refresh"));
+      setMessage(`Project “${created.name}” created`);
+    } catch (error) {
+      setMessage((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addWorkItem(opts: {
+    title: string;
+    type?: "task" | "epic";
+    parentId?: string;
+    projectId?: string;
+    listId?: string;
+    status?: string;
+  }) {
+    const title = opts.title.trim();
+    if (!title) return;
+
+    const targetProjId =
+      opts.projectId ||
+      (scope === "all" ? projects[0]?._id : project?._id);
+    const targetProj = projects.find((p) => p._id === targetProjId);
+    if (!targetProj) {
+      setMessage("Create or select a project first.");
+      return;
+    }
+    let targetListId =
+      opts.listId ||
+      targetProj.lists[0]?._id;
+    if (!targetListId) {
+      const updated = await request(`/api/projects/${targetProj._id}`, "PATCH", {
+        action: "addList",
+        name: "List",
+      });
+      targetListId = updated.lists?.[updated.lists.length - 1]?._id;
+    }
+    if (!targetListId) {
+      setMessage("Could not add a list to this project.");
+      return;
+    }
+
+    const kind = opts.type || "task";
+    await mutate(
+      targetProj._id,
+      {
+        action: "addTask",
+        listId: targetListId,
+        title,
+        type: kind,
+        parentId: kind === "epic" ? undefined : opts.parentId || undefined,
+        status: opts.status || "To Do",
+      },
+      kind === "epic" ? "Epic created" : "Task added"
+    );
+  }
+
+  async function handleQuickAddForEpic(
+    targetProjectId: string,
+    targetListId: string,
+    epicId: string,
+    title: string
+  ) {
+    if (!title.trim()) return;
+    await mutate(
+      targetProjectId,
+      {
+        action: "addTask",
+        listId: targetListId,
+        title: title.trim(),
+        type: "task",
+        parentId: epicId,
+      },
+      "Task added to epic"
+    );
+  }
+
+  function toggleColumn(key: string) {
+    setColumns((current) =>
+      current.includes(key)
+        ? current.filter((c) => c !== key)
+        : [...current, key]
+    );
+  }
+
+  function exportTasks(format: "csv" | "json") {
+    const rows = filteredTasks.map((task) => ({
+      project: task.projectName,
+      list: task.listName,
+      code: task.code,
+      type: task.type,
+      title: task.title,
+      parentEpic:
+        (epicsByProject.get(task.projectId) || []).find(
+          (e) => e._id === String(task.parentId || "")
+        )?.title || "",
+      status: task.status,
+      priority: task.priority,
+      assignee: users.find((u) => u._id === task.assigneeId)?.name || "",
+      startDate: task.startDate || "",
+      dueDate: task.dueDate || "",
+      estimatedHours: task.estHours || 0,
+      actualHours: task.actualHours || 0,
+    }));
+    const data =
+      format === "json"
+        ? JSON.stringify(rows, null, 2)
+        : [
+            Object.keys(
+              rows[0] || {
+                project: "",
+                list: "",
+                code: "",
+                type: "",
+                title: "",
+                parentEpic: "",
+                status: "",
+                priority: "",
+                assignee: "",
+                startDate: "",
+                dueDate: "",
+                estimatedHours: "",
+                actualHours: "",
+              }
+            ).join(","),
+            ...rows.map((row) =>
+              Object.values(row)
+                .map((value) => {
+                  const text = String(value);
+                  return `"${(/^[=+@-]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
+                })
+                .join(",")
+            ),
+          ].join("\n");
+    const blob = new Blob([data], {
+      type: format === "json" ? "application/json" : "text/csv",
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${scope === "all" ? "all-projects" : project?.name || "tasks"}.${format}`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // Unified stats
+  const totalEpics = allEnrichedTasks.filter((t) => t.type === "epic").length;
+  const nonEpicTasks = allEnrichedTasks.filter((t) => t.type !== "epic");
+  const doneCount = nonEpicTasks.filter((t) => t.status === "Done").length;
+  const openCount = nonEpicTasks.length - doneCount;
+  const overallPct = nonEpicTasks.length
+    ? Math.round((doneCount / nonEpicTasks.length) * 100)
+    : 0;
+
+  const defaultAddProjectId =
+    scope === "all" ? projects[0]?._id || "" : project?._id || "";
+
+  const activeDrawerProject = activeTask
+    ? projects.find((p) => p._id === activeTask.projectId)
+    : null;
+
+  return (
+    <div className="space-y-4">
+      {/* Top Project / Scope Header Bar */}
+      <div className="rounded-xl border border-slate-200 bg-white px-5 py-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setScope("all")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                scope === "all"
+                  ? "bg-indigo-600 text-white"
+                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <Layers size={13} />
+              All Projects
+            </button>
+
+            <select
+              aria-label="Select project"
+              value={scope === "project" ? selected : ""}
+              onChange={(e) => {
+                if (!e.target.value) {
+                  setScope("all");
+                } else {
+                  setScope("project");
+                  setSelected(e.target.value);
+                  setFilterProjectId("");
+                  setFilterEpicId("");
+                }
+              }}
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-indigo-400"
+            >
+              <option value="">Switch to single project…</option>
+              {projects.map((p) => (
+                <option key={p._id} value={p._id}>
+                  Project: {p.name}
+                </option>
+              ))}
+            </select>
+
+            {creatingProjectInline ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void createProject(newProjectTitle);
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <input
+                  autoFocus
+                  value={newProjectTitle}
+                  onChange={(e) => setNewProjectTitle(e.target.value)}
+                  placeholder="Project name…"
+                  className="rounded-lg border border-indigo-300 px-2.5 py-1 text-xs outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white"
+                >
+                  Create
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreatingProjectInline(false)}
+                  className="rounded-lg px-2 py-1 text-xs text-slate-500 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCreatingProjectInline(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-indigo-300 hover:text-indigo-600"
+              >
+                <Plus size={13} />
+                New project
+              </button>
+            )}
+          </div>
+
+          {scope === "project" && project && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/docs?projectId=${project._id}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                <FileText size={13} />
+                Project Docs
+              </Link>
+              {creatingListInline ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newListTitle.trim()) return;
+                    void mutate(
+                      project._id,
+                      { action: "addList", name: newListTitle.trim() },
+                      "List added"
+                    );
+                    setNewListTitle("");
+                    setCreatingListInline(false);
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <input
+                    autoFocus
+                    value={newListTitle}
+                    onChange={(e) => setNewListTitle(e.target.value)}
+                    placeholder="List name"
+                    className="w-28 rounded-md border border-indigo-300 px-2 py-1 text-xs outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-md bg-indigo-600 px-2 py-1 text-xs text-white"
+                  >
+                    Add
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setCreatingListInline(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  <Plus size={13} />
+                  Add list
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Rename project"
+                title="Rename project"
+                onClick={() => {
+                  const name = window.prompt("Project name", project.name);
+                  if (name?.trim()) {
+                    void mutate(
+                      project._id,
+                      { action: "rename", name: name.trim() },
+                      "Project renamed"
+                    );
+                  }
+                }}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50"
+              >
+                <MoreHorizontal size={14} />
+              </button>
+              <button
+                type="button"
+                aria-label="Archive project"
+                title="Archive project"
+                onClick={() => {
+                  if (window.confirm(`Archive ${project.name}?`)) {
+                    void mutate(
+                      project._id,
+                      { action: "archive" },
+                      "Project archived"
+                    );
+                  }
+                }}
+                className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+              >
+                <Archive size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Title + Unified Metrics + View Tabs */}
+        <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900">
+              {scope === "all"
+                ? "All Projects · Epics & Tasks"
+                : project?.name || "Projects"}
+            </h1>
+            <div className="mt-1.5 flex flex-wrap items-center gap-3 text-xs text-slate-500">
+              <span>{activeProjects.length} projects</span>
+              <span>·</span>
+              <span>{totalEpics} epics</span>
+              <span>·</span>
+              <span>{openCount} open</span>
+              <span>·</span>
+              <span className="font-medium text-emerald-600">
+                {doneCount} done ({overallPct}%)
+              </span>
+              <div className="hidden h-1.5 w-24 overflow-hidden rounded-full bg-slate-100 sm:block">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all"
+                  style={{ width: `${overallPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-1">
+              {viewTabs.map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setView(tab)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                    view === tab
+                      ? "bg-white text-slate-900 shadow-xs"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  {tab === "Table" && <Table2 size={13} />}
+                  {tab === "Epics" && <FolderKanban size={13} />}
+                  {tab === "Gantt" && <GanttChartSquare size={13} />}
+                  {tab === "List" && <List size={13} />}
+                  {tab === "Kanban" && <Columns3 size={13} />}
+                  {tab === "Kanban" ? "Board" : tab}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Search & Filter Strip */}
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          <label className="relative min-w-[180px] flex-1 sm:max-w-xs">
+            <Search
+              size={13}
+              className="absolute left-2.5 top-2.5 text-slate-400"
+            />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search tasks, codes, epics…"
+              className="w-full rounded-lg border border-slate-200 py-1.5 pl-8 pr-3 text-xs outline-none focus:border-indigo-400"
+            />
+          </label>
+
+          {scope === "all" && (
+            <select
+              aria-label="Filter by project"
+              value={filterProjectId}
+              onChange={(e) => {
+                setFilterProjectId(e.target.value);
+                setFilterEpicId("");
+              }}
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-indigo-400"
+            >
+              <option value="">All projects</option>
+              {projects.map((p) => (
+                <option key={p._id} value={p._id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <select
+            aria-label="Filter by epic"
+            value={filterEpicId}
+            onChange={(e) => setFilterEpicId(e.target.value)}
+            className="max-w-48 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-indigo-400"
+          >
+            <option value="">All epics</option>
+            {allVisibleEpics.map((epic) => (
+              <option key={epic._id} value={epic._id}>
+                ⚡ {epic.title}
+                {scope === "all" ? ` (${epic.projectName})` : ""}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by status"
+            value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-indigo-400"
+          >
+            <option value="">All statuses</option>
+            {statuses.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+
+          {view === "Table" && (
+            <div className="ml-auto flex items-center gap-1.5">
+              <details className="relative">
+                <summary className="cursor-pointer list-none rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50">
+                  Columns
+                </summary>
+                <div className="absolute right-0 z-20 mt-1 w-40 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+                  {[
+                    ["type", "Type"],
+                    ["parent", "Parent (Epic)"],
+                    ["status", "Status"],
+                    ["priority", "Priority"],
+                    ["assignee", "Assignee"],
+                    ["startDate", "Start date"],
+                    ["dueDate", "Due date"],
+                  ].map(([key, label]) => (
+                    <label
+                      key={key}
+                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 text-xs text-slate-600 hover:bg-slate-50"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={columns.includes(key)}
+                        onChange={() => toggleColumn(key)}
+                        className="accent-indigo-600"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </details>
+              <button
+                type="button"
+                onClick={() => exportTasks("csv")}
+                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+              >
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => exportTasks("json")}
+                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+              >
+                JSON
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Empty State if zero projects exist */}
+      {!projects.length ? (
+        <div className="flex min-h-[380px] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+            <FolderKanban size={22} />
+          </div>
+          <h2 className="mt-4 text-base font-semibold text-slate-900">
+            No projects yet
+          </h2>
+          <p className="mt-1 max-w-sm text-xs text-slate-500">
+            Create your first project to track Epics, tasks, and Gantt
+            timelines.
+          </p>
+          <button
+            type="button"
+            onClick={() => setCreatingProjectInline(true)}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+          >
+            <Plus size={14} />
+            Create project
+          </button>
+        </div>
+      ) : (
+        <>
+          {/* View Body */}
+          {view === "Table" ? (
+            <JiraTableView
+              tasks={filteredTasks}
+              showProjectColumn={scope === "all"}
+              columns={columns}
+              users={users}
+              epicsByProject={epicsByProject}
+              projects={projects}
+              defaultProjectId={defaultAddProjectId}
+              onAdd={(title, type, parentId, projectId) =>
+                void addWorkItem({ title, type, parentId, projectId })
+              }
+              onSort={(key) => {
+                setSort((cur) => {
+                  const existing = cur.find((r) => r.key === key);
+                  const dir = existing?.direction === "asc" ? "desc" : "asc";
+                  return [{ key, direction: dir }];
+                });
+              }}
+              onUpdate={(task, data) =>
+                void mutate(task.projectId, {
+                  action: "updateTask",
+                  listId: task.listId,
+                  taskId: task._id,
+                  ...data,
+                })
+              }
+              onDelete={(task) => {
+                if (window.confirm(`Delete “${task.title}”?`)) {
+                  void mutate(
+                    task.projectId,
+                    {
+                      action: "deleteTask",
+                      listId: task.listId,
+                      taskId: task._id,
+                    },
+                    "Task deleted"
+                  );
+                }
+              }}
+              onOpenDrawer={(task) =>
+                setActiveTask({
+                  projectId: task.projectId,
+                  listId: task.listId,
+                  taskId: task._id,
+                })
+              }
+            />
+          ) : view === "Epics" ? (
+            <EpicsBoardView
+              projects={activeProjects}
+              allTasks={allEnrichedTasks}
+              filteredTasks={filteredTasks}
+              users={users}
+              showProjectBadge={scope === "all"}
+              onUpdate={(task, data) =>
+                void mutate(task.projectId, {
+                  action: "updateTask",
+                  listId: task.listId,
+                  taskId: task._id,
+                  ...data,
+                })
+              }
+              onAddChild={(epic, title) =>
+                void handleQuickAddForEpic(
+                  epic.projectId,
+                  epic.listId,
+                  epic._id,
+                  title
+                )
+              }
+              onOpenDrawer={(task) =>
+                setActiveTask({
+                  projectId: task.projectId,
+                  listId: task.listId,
+                  taskId: task._id,
+                })
+              }
+              onOpenGantt={() => setView("Gantt")}
+            />
+          ) : view === "Gantt" ? (
+            <JiraGanttView
+              projects={activeProjects}
+              tasks={filteredTasks}
+              showProjectHeaders={scope === "all"}
+              onUpdate={(task, data) =>
+                void mutate(task.projectId, {
+                  action: "updateTask",
+                  listId: task.listId,
+                  taskId: task._id,
+                  ...data,
+                })
+              }
+              onOpenDrawer={(task) =>
+                setActiveTask({
+                  projectId: task.projectId,
+                  listId: task.listId,
+                  taskId: task._id,
+                })
+              }
+            />
+          ) : view === "Kanban" ? (
+            <div className="flex gap-4 overflow-x-auto pb-3">
+              {statuses.map((status) => {
+                const cards = filteredTasks.filter((t) => t.status === status);
+                return (
+                  <div
+                    key={status}
+                    className="w-72 shrink-0 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+                  >
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="text-xs font-semibold text-slate-700">
+                        {status}
+                      </h2>
+                      <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-slate-500">
+                        {cards.length}
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {cards.map((task) => {
+                        const parentEpic = (
+                          epicsByProject.get(task.projectId) || []
+                        ).find((e) => e._id === String(task.parentId || ""));
+                        return (
+                          <article
+                            key={task._id}
+                            className="rounded-lg border border-slate-200 bg-white p-3 shadow-xs"
+                          >
+                            <div className="flex items-center justify-between gap-1 text-[10px] text-slate-400">
+                              <span>
+                                {task.code}
+                                {scope === "all" ? ` · ${task.projectName}` : ""}
+                              </span>
+                              {task.type === "epic" && (
+                                <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">
+                                  EPIC
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setActiveTask({
+                                  projectId: task.projectId,
+                                  listId: task.listId,
+                                  taskId: task._id,
+                                })
+                              }
+                              className="mt-1.5 block text-left text-xs font-medium text-slate-800 hover:text-indigo-600"
+                            >
+                              {task.title}
+                            </button>
+                            {parentEpic && (
+                              <p className="mt-1.5 inline-flex items-center gap-1 rounded bg-violet-50 px-1.5 py-0.5 text-[10px] font-medium text-violet-700">
+                                <Zap size={9} />
+                                {parentEpic.title}
+                              </p>
+                            )}
+                            <div className="mt-3 flex items-center justify-between">
+                              <span
+                                className={`text-[10px] ${
+                                  task.priority === "Urgent" ||
+                                  task.priority === "High"
+                                    ? "text-rose-600"
+                                    : "text-slate-400"
+                                }`}
+                              >
+                                {task.priority}
+                              </span>
+                              <select
+                                aria-label={`Move ${task.title}`}
+                                value={task.status}
+                                onChange={(e) =>
+                                  void mutate(task.projectId, {
+                                    action: "updateTask",
+                                    listId: task.listId,
+                                    taskId: task._id,
+                                    status: e.target.value,
+                                  })
+                                }
+                                className="max-w-28 rounded border border-slate-200 bg-white px-1.5 py-1 text-[10px]"
+                              >
+                                {statuses.map((opt) => (
+                                  <option key={opt}>{opt}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            /* List View */
+            <div className="space-y-4">
+              {activeProjects.map((proj) =>
+                proj.lists.map((list) => {
+                  const listTasks = filteredTasks.filter(
+                    (t) => t.projectId === proj._id && t.listId === list._id
+                  );
+                  return (
+                    <div
+                      key={list._id}
+                      className="overflow-hidden rounded-xl border border-slate-200 bg-white"
+                    >
+                      <div className="flex items-center justify-between bg-slate-50/80 px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <ChevronDown size={14} className="text-slate-400" />
+                          <h2 className="text-xs font-semibold text-slate-800">
+                            {scope === "all"
+                              ? `${proj.name} · ${list.name}`
+                              : list.name}
+                          </h2>
+                          <span className="rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] text-slate-500">
+                            {listTasks.length}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="divide-y divide-slate-100">
+                        {listTasks.map((task) => {
+                          const projectEpics =
+                            epicsByProject.get(task.projectId) || [];
+                          return (
+                            <div
+                              key={task._id}
+                              className="group flex flex-wrap items-center gap-2.5 px-4 py-2 hover:bg-slate-50/70"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void mutate(task.projectId, {
+                                    action: "updateTask",
+                                    listId: task.listId,
+                                    taskId: task._id,
+                                    status:
+                                      task.status === "Done"
+                                        ? "To Do"
+                                        : "Done",
+                                  })
+                                }
+                                className={
+                                  task.status === "Done"
+                                    ? "text-emerald-500"
+                                    : "text-slate-300 hover:text-indigo-500"
+                                }
+                              >
+                                {task.status === "Done" ? (
+                                  <Check size={15} />
+                                ) : (
+                                  <Circle size={15} />
+                                )}
+                              </button>
+                              <span className="w-18 shrink-0 font-mono text-[10px] text-slate-400">
+                                {task.code}
+                              </span>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
+                                  task.type === "epic"
+                                    ? "bg-violet-100 text-violet-700"
+                                    : "bg-slate-100 text-slate-500"
+                                }`}
+                              >
+                                {task.type}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveTask({
+                                    projectId: task.projectId,
+                                    listId: task.listId,
+                                    taskId: task._id,
+                                  })
+                                }
+                                className={`min-w-32 flex-1 truncate text-left text-xs font-medium ${
+                                  task.status === "Done"
+                                    ? "text-slate-400 line-through"
+                                    : "text-slate-800 hover:text-indigo-600"
+                                }`}
+                              >
+                                {task.title}
+                              </button>
+
+                              {task.type !== "epic" && (
+                                <select
+                                  aria-label={`Parent epic for ${task.title}`}
+                                  value={
+                                    task.parentId ? String(task.parentId) : ""
+                                  }
+                                  onChange={(e) =>
+                                    void mutate(task.projectId, {
+                                      action: "updateTask",
+                                      listId: task.listId,
+                                      taskId: task._id,
+                                      parentId: e.target.value,
+                                    })
+                                  }
+                                  className="max-w-40 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600"
+                                >
+                                  <option value="">No Epic</option>
+                                  {projectEpics.map((ep) => (
+                                    <option key={ep._id} value={ep._id}>
+                                      ⚡ {ep.title}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+
+                              <select
+                                value={task.status}
+                                onChange={(e) =>
+                                  void mutate(task.projectId, {
+                                    action: "updateTask",
+                                    listId: task.listId,
+                                    taskId: task._id,
+                                    status: e.target.value,
+                                  })
+                                }
+                                className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px]"
+                              >
+                                {statuses.map((s) => (
+                                  <option key={s}>{s}</option>
+                                ))}
+                              </select>
+                            </div>
+                          );
+                        })}
+                        {!listTasks.length && (
+                          <p className="px-4 py-4 text-xs text-slate-400">
+                            No tasks in this list matching filters.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {message && (
+        <div
+          role="status"
+          className="fixed bottom-5 right-5 z-40 max-w-sm rounded-lg bg-slate-900 px-4 py-3 text-xs font-medium text-white shadow-lg"
+        >
+          {message}
+          <button
+            type="button"
+            className="ml-4 text-slate-300"
+            onClick={() => setMessage("")}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {activeTask && activeDrawerProject && (
+        <TaskDrawer
+          projectId={activeTask.projectId}
+          listId={activeTask.listId}
+          taskId={activeTask.taskId}
+          members={users}
+          tasks={activeDrawerProject.lists.flatMap((list) =>
+            list.tasks.map((task) => ({
+              _id: task._id,
+              code: task.code,
+              title: task.title,
+              status: task.status,
+              type: task.type,
+            }))
+          )}
+          onClose={() => setActiveTask(null)}
+          onChanged={() => void load()}
+        />
+      )}
+    </div>
+  );
+}
+
+function JiraTableView({
+  tasks,
+  showProjectColumn,
+  columns,
+  users,
+  epicsByProject,
+  projects,
+  defaultProjectId,
+  onAdd,
+  onSort,
+  onUpdate,
+  onDelete,
+  onOpenDrawer,
+}: {
+  tasks: EnrichedTask[];
+  showProjectColumn: boolean;
+  columns: string[];
+  users: Member[];
+  epicsByProject: Map<string, EnrichedTask[]>;
+  projects: Project[];
+  defaultProjectId: string;
+  onAdd: (title: string, type: "task" | "epic", parentId: string, projectId: string) => void;
+  onSort: (key: string) => void;
+  onUpdate: (task: EnrichedTask, data: object) => void;
+  onDelete: (task: EnrichedTask) => void;
+  onOpenDrawer: (task: EnrichedTask) => void;
+}) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [newTitle, setNewTitle] = useState("");
+  const [newType, setNewType] = useState<"task" | "epic">("task");
+  const [newProjectId, setNewProjectId] = useState(defaultProjectId);
+  const [newParentId, setNewParentId] = useState("");
+  const selectedProjectEpics = epicsByProject.get(newProjectId) || [];
+  const visibleColumnCount =
+    4 +
+    Number(showProjectColumn) +
+    columns.filter((column) =>
+      ["type", "parent", "status", "priority", "assignee", "startDate", "dueDate"].includes(column)
+    ).length;
+
+  useEffect(() => {
+    setNewProjectId(defaultProjectId);
+    setNewParentId("");
+  }, [defaultProjectId]);
+
+  function submitNewItem(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!newTitle.trim() || !newProjectId) return;
+    onAdd(newTitle.trim(), newType, newType === "epic" ? "" : newParentId, newProjectId);
+    setNewTitle("");
+    setNewParentId("");
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[920px] text-left text-xs">
+          <thead className="border-b border-slate-100 bg-slate-50/80 text-[10px] uppercase tracking-wider text-slate-400">
+            <tr>
+              <th className="w-8 px-3 py-2.5" />
+              {showProjectColumn && (
+                <th className="px-3 py-2.5 font-medium">Project</th>
+              )}
+              <th className="w-24 px-3 py-2.5 font-medium">
+                <button
+                  type="button"
+                  onClick={() => onSort("code")}
+                  className="hover:text-slate-700"
+                >
+                  Key
+                </button>
+              </th>
+              {columns.includes("type") && (
+                <th className="w-24 px-3 py-2.5 font-medium">Type</th>
+              )}
+              <th className="px-3 py-2.5 font-medium">
+                <button
+                  type="button"
+                  onClick={() => onSort("title")}
+                  className="hover:text-slate-700"
+                >
+                  Summary
+                </button>
+              </th>
+              {columns.includes("parent") && (
+                <th className="w-44 px-3 py-2.5 font-medium">Parent (Epic)</th>
+              )}
+              {columns.includes("status") && (
+                <th className="w-32 px-3 py-2.5 font-medium">
+                  <button
+                    type="button"
+                    onClick={() => onSort("status")}
+                    className="hover:text-slate-700"
+                  >
+                    Status
+                  </button>
+                </th>
+              )}
+              {columns.includes("priority") && (
+                <th className="w-24 px-3 py-2.5 font-medium">Priority</th>
+              )}
+              {columns.includes("assignee") && (
+                <th className="w-32 px-3 py-2.5 font-medium">Assignee</th>
+              )}
+              {columns.includes("startDate") && (
+                <th className="w-32 px-3 py-2.5 font-medium">Start</th>
+              )}
+              {columns.includes("dueDate") && (
+                <th className="w-32 px-3 py-2.5 font-medium">Due</th>
+              )}
+              <th className="w-16 px-3 py-2.5 text-right font-medium">
+                Actions
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {tasks.map((task) => {
+              const projectEpics = (
+                epicsByProject.get(task.projectId) || []
+              ).filter((e) => e._id !== task._id);
+              const isEditing = editingId === task._id;
+              return (
+                <tr key={task._id} className="group hover:bg-slate-50/70">
+                  <td className="px-3 py-2">
+                    <button
+                      type="button"
+                      aria-label={`Toggle ${task.title} done`}
+                      onClick={() =>
+                        onUpdate(task, {
+                          status: task.status === "Done" ? "To Do" : "Done",
+                        })
+                      }
+                      className={
+                        task.status === "Done"
+                          ? "text-emerald-500"
+                          : "text-slate-300 hover:text-indigo-500"
+                      }
+                    >
+                      {task.status === "Done" ? (
+                        <Check size={14} />
+                      ) : (
+                        <Circle size={14} />
+                      )}
+                    </button>
+                  </td>
+                  {showProjectColumn && (
+                    <td className="px-3 py-2">
+                      <span className="inline-block max-w-28 truncate rounded bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                        {task.projectName}
+                      </span>
+                    </td>
+                  )}
+                  <td className="px-3 py-2 font-mono text-[10px] text-slate-400">
+                    {task.code}
+                  </td>
+                  {columns.includes("type") && (
+                    <td className="px-3 py-2">
+                      <select
+                        aria-label={`Type for ${task.title}`}
+                        value={task.type}
+                        onChange={(e) =>
+                          onUpdate(task, { type: e.target.value })
+                        }
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase outline-none ${
+                          task.type === "epic"
+                            ? "bg-violet-100 text-violet-700"
+                            : task.type === "subtask"
+                              ? "bg-sky-50 text-sky-700"
+                              : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        <option value="task">Task</option>
+                        <option value="epic">Epic</option>
+                        <option value="subtask">Subtask</option>
+                      </select>
+                    </td>
+                  )}
+                  <td className="px-3 py-2">
+                    <div className="flex items-center gap-1.5">
+                      {isEditing ? (
+                        <input
+                          autoFocus
+                          value={draftTitle}
+                          onChange={(e) => setDraftTitle(e.target.value)}
+                          onBlur={() => {
+                            setEditingId(null);
+                            if (
+                              draftTitle.trim() &&
+                              draftTitle.trim() !== task.title
+                            ) {
+                              onUpdate(task, { title: draftTitle.trim() });
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") e.currentTarget.blur();
+                            if (e.key === "Escape") setEditingId(null);
+                          }}
+                          className="w-full rounded border border-indigo-300 px-2 py-0.5 text-xs outline-none"
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(task._id);
+                            setDraftTitle(task.title);
+                          }}
+                          className={`truncate text-left font-medium ${
+                            task.status === "Done"
+                              ? "text-slate-400 line-through"
+                              : "text-slate-800 hover:text-indigo-600"
+                          }`}
+                        >
+                          {task.title}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title="Open details"
+                        onClick={() => onOpenDrawer(task)}
+                        className="ml-auto shrink-0 rounded p-1 text-slate-300 opacity-0 hover:bg-indigo-50 hover:text-indigo-600 group-hover:opacity-100"
+                      >
+                        <ExternalLink size={12} />
+                      </button>
+                    </div>
+                  </td>
+                  {columns.includes("parent") && (
+                    <td className="px-3 py-2">
+                      {task.type === "epic" ? (
+                        <span className="text-[10px] text-slate-300">—</span>
+                      ) : (
+                        <select
+                          aria-label={`Parent epic for ${task.title}`}
+                          value={task.parentId ? String(task.parentId) : ""}
+                          onChange={(e) =>
+                            onUpdate(task, { parentId: e.target.value })
+                          }
+                          className={`w-full rounded border px-2 py-1 text-[11px] outline-none ${
+                            task.parentId
+                              ? "border-violet-200 bg-violet-50/70 font-medium text-violet-700"
+                              : "border-slate-200 bg-white text-slate-400"
+                          }`}
+                        >
+                          <option value="">No Epic</option>
+                          {projectEpics.map((ep) => (
+                            <option key={ep._id} value={ep._id}>
+                              ⚡ {ep.title}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </td>
+                  )}
+                  {columns.includes("status") && (
+                    <td className="px-3 py-2">
+                      <select
+                        value={task.status}
+                        onChange={(e) =>
+                          onUpdate(task, { status: e.target.value })
+                        }
+                        className={`rounded border px-2 py-1 text-[11px] font-medium outline-none ${
+                          task.status === "Done"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : task.status === "Blocked"
+                              ? "border-rose-200 bg-rose-50 text-rose-700"
+                              : task.status === "In Progress"
+                                ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+                                : "border-slate-200 bg-white text-slate-700"
+                        }`}
+                      >
+                        {statuses.map((s) => (
+                          <option key={s}>{s}</option>
+                        ))}
+                      </select>
+                    </td>
+                  )}
+                  {columns.includes("priority") && (
+                    <td className="px-3 py-2">
+                      <select
+                        value={task.priority}
+                        onChange={(e) =>
+                          onUpdate(task, { priority: e.target.value })
+                        }
+                        className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600"
+                      >
+                        {priorities.map((p) => (
+                          <option key={p}>{p}</option>
+                        ))}
+                      </select>
+                    </td>
+                  )}
+                  {columns.includes("assignee") && (
+                    <td className="px-3 py-2">
+                      <select
+                        value={task.assigneeId || ""}
+                        onChange={(e) =>
+                          onUpdate(task, { assigneeId: e.target.value })
+                        }
+                        className="w-full rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600"
+                      >
+                        <option value="">Unassigned</option>
+                        {users.map((u) => (
+                          <option key={u._id} value={u._id}>
+                            {u.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  )}
+                  {columns.includes("startDate") && (
+                    <td className="px-3 py-2">
+                      <input
+                        type="date"
+                        value={task.startDate?.slice(0, 10) || ""}
+                        onChange={(e) =>
+                          onUpdate(task, { startDate: e.target.value })
+                        }
+                        className="rounded border border-slate-200 px-1.5 py-1 text-[11px] text-slate-500"
+                      />
+                    </td>
+                  )}
+                  {columns.includes("dueDate") && (
+                    <td className="px-3 py-2">
+                      <input
+                        type="date"
+                        value={task.dueDate?.slice(0, 10) || ""}
+                        onChange={(e) =>
+                          onUpdate(task, { dueDate: e.target.value })
+                        }
+                        className="rounded border border-slate-200 px-1.5 py-1 text-[11px] text-slate-500"
+                      />
+                    </td>
+                  )}
+                  <td className="px-3 py-2 text-right">
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        title="Open details"
+                        onClick={() => onOpenDrawer(task)}
+                        className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-600"
+                      >
+                        <Pencil size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        title="Delete"
+                        onClick={() => onDelete(task)}
+                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            <tr className="bg-slate-50/50">
+              <td colSpan={visibleColumnCount} className="px-3 py-2">
+                <form onSubmit={submitNewItem} className="flex flex-wrap items-center gap-2">
+                  {showProjectColumn && (
+                    <select
+                      aria-label="New item project"
+                      value={newProjectId}
+                      onChange={(event) => {
+                        setNewProjectId(event.target.value);
+                        setNewParentId("");
+                      }}
+                      className="max-w-44 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600"
+                    >
+                      {projects.map((item) => <option key={item._id} value={item._id}>{item.name}</option>)}
+                    </select>
+                  )}
+                  <select
+                    aria-label="New item type"
+                    value={newType}
+                    onChange={(event) => {
+                      const nextType = event.target.value as "task" | "epic";
+                      setNewType(nextType);
+                      if (nextType === "epic") setNewParentId("");
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600"
+                  >
+                    <option value="task">Task</option>
+                    <option value="epic">Epic</option>
+                  </select>
+                  {newType === "task" && (
+                    <select
+                      aria-label="New task parent epic"
+                      value={newParentId}
+                      onChange={(event) => setNewParentId(event.target.value)}
+                      className="max-w-52 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600"
+                    >
+                      <option value="">No parent epic</option>
+                      {selectedProjectEpics.map((epic) => <option key={epic._id} value={epic._id}>{epic.title}</option>)}
+                    </select>
+                  )}
+                  <input
+                    aria-label="New task or epic title"
+                    value={newTitle}
+                    onChange={(event) => setNewTitle(event.target.value)}
+                    placeholder={newType === "epic" ? "Epic name..." : "Add a task..."}
+                    className="min-w-[180px] flex-1 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-indigo-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!newTitle.trim() || !newProjectId}
+                    className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-40"
+                  >
+                    <Plus size={13} /> Add
+                  </button>
+                </form>
+              </td>
+            </tr>
+            {!tasks.length && (
+              <tr>
+                <td
+                  colSpan={visibleColumnCount}
+                  className="px-4 py-10 text-center text-xs text-slate-400"
+                >
+                  No tasks or epics yet. Add one in the row below.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function EpicsBoardView({
+  projects,
+  allTasks,
+  filteredTasks,
+  users,
+  showProjectBadge,
+  onUpdate,
+  onAddChild,
+  onOpenDrawer,
+  onOpenGantt,
+}: {
+  projects: Project[];
+  allTasks: EnrichedTask[];
+  filteredTasks: EnrichedTask[];
+  users: Member[];
+  showProjectBadge: boolean;
+  onUpdate: (task: EnrichedTask, data: object) => void;
+  onAddChild: (epic: EnrichedTask, title: string) => void;
+  onOpenDrawer: (task: EnrichedTask) => void;
+  onOpenGantt: () => void;
+}) {
+  const [childDrafts, setChildDrafts] = useState<Record<string, string>>({});
+  const epics = filteredTasks.filter((t) => t.type === "epic");
+  const standaloneTasks = filteredTasks.filter(
+    (t) =>
+      t.type !== "epic" &&
+      (!t.parentId || !allTasks.some((e) => e._id === String(t.parentId)))
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between">
+        <p className="text-xs text-slate-500">
+          {epics.length} {epics.length === 1 ? "epic" : "epics"} across{" "}
+          {projects.length} {projects.length === 1 ? "project" : "projects"}
+        </p>
+        <button
+          type="button"
+          onClick={onOpenGantt}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+        >
+          <GanttChartSquare size={13} />
+          View Epics on Gantt
+        </button>
+      </div>
+
+      {epics.map((epic) => {
+        const projectTasks = allTasks.filter(
+          (t) => t.projectId === epic.projectId
+        );
+        const children = projectTasks.filter(
+          (t) => String(t.parentId || "") === epic._id
+        );
+        const { doneCount, total, pct } = getEpicProgress(epic, projectTasks);
+
+        return (
+          <section
+            key={epic._id}
+            className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="inline-flex items-center gap-1 rounded bg-violet-100 px-2 py-0.5 text-[10px] font-semibold text-violet-700">
+                  <Zap size={10} />
+                  EPIC
+                </span>
+                {showProjectBadge && (
+                  <span className="rounded bg-slate-200/70 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                    {epic.projectName}
+                  </span>
+                )}
+                <span className="font-mono text-[10px] text-slate-400">
+                  {epic.code}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onOpenDrawer(epic)}
+                  className="truncate text-sm font-semibold text-slate-900 hover:text-indigo-600"
+                >
+                  {epic.title}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <div className="h-2.5 w-32 overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-emerald-500 transition-all"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <span className="text-[11px] font-medium text-emerald-700">
+                    {total > 0 ? `${doneCount}/${total} · ${pct}%` : `${pct}%`}
+                  </span>
+                </div>
+
+                <input
+                  type="date"
+                  aria-label={`${epic.title} start date`}
+                  value={epic.startDate?.slice(0, 10) || ""}
+                  onChange={(e) =>
+                    onUpdate(epic, { startDate: e.target.value })
+                  }
+                  className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500"
+                />
+                <input
+                  type="date"
+                  aria-label={`${epic.title} due date`}
+                  value={epic.dueDate?.slice(0, 10) || ""}
+                  onChange={(e) => onUpdate(epic, { dueDate: e.target.value })}
+                  className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-500"
+                />
+              </div>
+            </div>
+
+            <div className="divide-y divide-slate-100">
+              {children.map((child) => (
+                <div
+                  key={child._id}
+                  className="flex flex-wrap items-center gap-3 px-4 py-2 hover:bg-slate-50/60"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdate(child, {
+                        status: child.status === "Done" ? "To Do" : "Done",
+                      })
+                    }
+                    className={
+                      child.status === "Done"
+                        ? "text-emerald-500"
+                        : "text-slate-300 hover:text-indigo-500"
+                    }
+                  >
+                    {child.status === "Done" ? (
+                      <Check size={14} />
+                    ) : (
+                      <Circle size={14} />
+                    )}
+                  </button>
+                  <span className="w-18 shrink-0 font-mono text-[10px] text-slate-400">
+                    {child.code}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDrawer(child)}
+                    className={`min-w-32 flex-1 truncate text-left text-xs font-medium ${
+                      child.status === "Done"
+                        ? "text-slate-400 line-through"
+                        : "text-slate-700 hover:text-indigo-600"
+                    }`}
+                  >
+                    {child.title}
+                  </button>
+                  <select
+                    value={child.status}
+                    onChange={(e) =>
+                      onUpdate(child, { status: e.target.value })
+                    }
+                    className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px]"
+                  >
+                    {statuses.map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={child.assigneeId || ""}
+                    onChange={(e) =>
+                      onUpdate(child, { assigneeId: e.target.value })
+                    }
+                    className="max-w-28 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600"
+                  >
+                    <option value="">Unassigned</option>
+                    {users.map((u) => (
+                      <option key={u._id} value={u._id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const val = childDrafts[epic._id] || "";
+                  if (!val.trim()) return;
+                  onAddChild(epic, val);
+                  setChildDrafts((prev) => ({ ...prev, [epic._id]: "" }));
+                }}
+                className="flex items-center gap-2 bg-slate-50/30 px-4 py-2"
+              >
+                <Plus size={13} className="text-slate-400" />
+                <input
+                  value={childDrafts[epic._id] || ""}
+                  onChange={(e) =>
+                    setChildDrafts((prev) => ({
+                      ...prev,
+                      [epic._id]: e.target.value,
+                    }))
+                  }
+                  placeholder={`Add task inside “${epic.title}” + Enter`}
+                  className="flex-1 bg-transparent text-xs text-slate-700 outline-none placeholder:text-slate-400"
+                />
+              </form>
+            </div>
+          </section>
+        );
+      })}
+
+      {!epics.length && (
+        <div className="rounded-xl border border-dashed border-slate-200 bg-white py-12 text-center">
+          <Zap size={22} className="mx-auto text-violet-400" />
+          <p className="mt-2 text-sm font-medium text-slate-700">
+            No Epics yet
+          </p>
+          <p className="mt-1 text-xs text-slate-400">
+            Create an epic from the List view to start grouping tasks.
+          </p>
+        </div>
+      )}
+
+      {standaloneTasks.length > 0 && (
+        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-100 bg-slate-50 px-4 py-2.5 text-xs font-semibold text-slate-600">
+            Tasks without an Epic ({standaloneTasks.length})
+          </div>
+          <div className="divide-y divide-slate-100">
+            {standaloneTasks.map((task) => {
+              const projectEpics = allTasks.filter(
+                (t) => t.projectId === task.projectId && t.type === "epic"
+              );
+              return (
+                <div
+                  key={task._id}
+                  className="flex flex-wrap items-center gap-3 px-4 py-2"
+                >
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {task.code}
+                  </span>
+                  {showProjectBadge && (
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                      {task.projectName}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onOpenDrawer(task)}
+                    className="flex-1 truncate text-left text-xs font-medium text-slate-700 hover:text-indigo-600"
+                  >
+                    {task.title}
+                  </button>
+                  <select
+                    aria-label={`Assign ${task.title} to epic`}
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) {
+                        onUpdate(task, { parentId: e.target.value });
+                      }
+                    }}
+                    className="rounded border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600"
+                  >
+                    <option value="">Assign to Epic…</option>
+                    {projectEpics.map((ep) => (
+                      <option key={ep._id} value={ep._id}>
+                        ⚡ {ep.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function JiraGanttView({
+  projects,
+  tasks,
+  showProjectHeaders,
+  onUpdate,
+  onOpenDrawer,
+}: {
+  projects: Project[];
+  tasks: EnrichedTask[];
+  showProjectHeaders: boolean;
+  onUpdate: (task: EnrichedTask, data: object) => void;
+  onOpenDrawer: (task: EnrichedTask) => void;
+}) {
+  const [windowStart, setWindowStart] = useState(() => {
+    const d = new Date();
+    d.setDate(1);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  });
+  const [collapsedEpics, setCollapsedEpics] = useState<Record<string, boolean>>(
+    {}
+  );
+
+  const days = useMemo(
+    () =>
+      Array.from(
+        { length: 42 },
+        (_, index) =>
+          new Date(
+            windowStart.getFullYear(),
+            windowStart.getMonth(),
+            windowStart.getDate() + index
+          )
+      ),
+    [windowStart]
+  );
+
+  const offset = (value?: string) => {
+    if (!value) return -1;
+    const date = new Date(value);
+    date.setHours(0, 0, 0, 0);
+    return Math.round((date.getTime() - windowStart.getTime()) / 86400000);
+  };
+
+  const today = offset(new Date().toISOString().slice(0, 10));
+
+  function shiftWindow(deltaDays: number) {
+    setWindowStart((prev) => {
+      const next = new Date(prev);
+      next.setDate(next.getDate() + deltaDays);
+      return next;
+    });
+  }
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => shiftWindow(-14)}
+            aria-label="Previous 2 weeks"
+            className="rounded border border-slate-200 p-1 text-slate-500 hover:bg-slate-50"
+          >
+            <ArrowLeft size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const d = new Date();
+              d.setDate(1);
+              d.setHours(0, 0, 0, 0);
+              setWindowStart(d);
+            }}
+            className="rounded border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50"
+          >
+            This month
+          </button>
+          <button
+            type="button"
+            onClick={() => shiftWindow(14)}
+            aria-label="Next 2 weeks"
+            className="rounded border border-slate-200 p-1 text-slate-500 hover:bg-slate-50"
+          >
+            <ArrowRight size={14} />
+          </button>
+          <span className="ml-2 text-xs font-semibold text-slate-700">
+            {days[0].toLocaleDateString("en-IN", {
+              day: "numeric",
+              month: "short",
+            })}{" "}
+            –{" "}
+            {days[41].toLocaleDateString("en-IN", {
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            })}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-4 text-[10px] text-slate-500">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-5 rounded bg-indigo-100 ring-1 ring-indigo-300">
+              <span className="block h-full w-3 rounded-l bg-emerald-500" />
+            </span>
+            Epic (% Done fill)
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <i className="h-2.5 w-2.5 rounded-full bg-indigo-500" />
+            Task
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <i className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+            Done
+          </span>
+          <span className="inline-flex items-center gap-1 text-indigo-600">
+            ◆ <span className="text-slate-500">Milestone</span>
+          </span>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <div className="min-w-[1380px]">
+          {/* Timeline Header */}
+          <div className="flex border-b border-slate-100 bg-slate-50/70">
+            <div className="sticky left-0 z-[2] w-[420px] shrink-0 border-r border-slate-100 bg-slate-50/90 px-4 py-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Epic / Task · Start · Due
+            </div>
+            <div
+              className="grid flex-1"
+              style={{ gridTemplateColumns: "repeat(42, minmax(22px, 1fr))" }}
+            >
+              {days.map((day, index) => (
+                <div
+                  key={index}
+                  className={`border-r border-slate-100 py-2 text-center text-[9px] ${
+                    day.getDate() === 1
+                      ? "font-semibold text-slate-700"
+                      : "text-slate-400"
+                  }`}
+                >
+                  {day.getDate() === 1
+                    ? day.toLocaleDateString("en-IN", { month: "short" })
+                    : day.getDate() % 5 === 0
+                      ? day.getDate()
+                      : ""}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Grouped Rows: Project -> Epics -> Child Tasks + Standalone Tasks */}
+          {projects.map((proj) => {
+            const projTasks = tasks.filter((t) => t.projectId === proj._id);
+            if (!projTasks.length && showProjectHeaders) return null;
+
+            const epics = projTasks.filter((t) => t.type === "epic");
+            const epicIds = new Set(epics.map((e) => e._id));
+            const standalone = projTasks.filter(
+              (t) =>
+                t.type !== "epic" &&
+                (!t.parentId || !epicIds.has(String(t.parentId)))
+            );
+
+            return (
+              <div key={proj._id}>
+                {showProjectHeaders && (
+                  <div className="sticky left-0 z-[1] border-b border-slate-100 bg-indigo-50/60 px-4 py-1.5 text-[11px] font-semibold text-indigo-800">
+                    {proj.name}
+                  </div>
+                )}
+
+                {epics.map((epic) => {
+                  const children = projTasks.filter(
+                    (t) => String(t.parentId || "") === epic._id
+                  );
+                  const { doneCount, total, pct } = getEpicProgress(
+                    epic,
+                    projTasks
+                  );
+                  const collapsed = Boolean(collapsedEpics[epic._id]);
+
+                  // Rollup Epic dates from Epic + children
+                  const candidateDates = [
+                    epic.startDate,
+                    epic.dueDate,
+                    ...children.flatMap((c) => [c.startDate, c.dueDate]),
+                  ].filter(Boolean) as string[];
+
+                  let epicStartIdx = offset(epic.startDate || epic.dueDate);
+                  let epicEndIdx = offset(epic.dueDate || epic.startDate);
+                  if (candidateDates.length) {
+                    const offsets = candidateDates
+                      .map((d) => offset(d))
+                      .filter((v) => !Number.isNaN(v));
+                    const minOff = Math.min(...offsets);
+                    const maxOff = Math.max(...offsets);
+                    epicStartIdx = minOff;
+                    epicEndIdx = maxOff;
+                  }
+
+                  const visible =
+                    epicEndIdx >= 0 && epicStartIdx < 42 && candidateDates.length > 0;
+                  const left = Math.max(0, epicStartIdx);
+                  const right = Math.min(42, Math.max(left, epicEndIdx) + 1);
+
+                  return (
+                    <div key={epic._id}>
+                      {/* Epic Parent Row */}
+                      <div className="flex h-11 border-b border-slate-100 bg-violet-50/20">
+                        <div className="sticky left-0 z-[1] flex w-[420px] shrink-0 items-center gap-1.5 border-r border-slate-100 bg-white px-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCollapsedEpics((prev) => ({
+                                ...prev,
+                                [epic._id]: !collapsed,
+                              }))
+                            }
+                            className="rounded p-0.5 text-slate-400 hover:bg-slate-100"
+                          >
+                            {collapsed ? (
+                              <ChevronRight size={13} />
+                            ) : (
+                              <ChevronDown size={13} />
+                            )}
+                          </button>
+                          <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[9px] font-semibold text-violet-700">
+                            EPIC
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenDrawer(epic)}
+                            title={epic.title}
+                            className="min-w-0 flex-1 truncate text-left text-xs font-semibold text-slate-800 hover:text-indigo-600"
+                          >
+                            {epic.title}
+                          </button>
+                          <span className="shrink-0 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700">
+                            {total > 0 ? `${doneCount}/${total}` : `${pct}%`}
+                          </span>
+                          <input
+                            aria-label={`${epic.title} start`}
+                            type="date"
+                            value={epic.startDate?.slice(0, 10) || ""}
+                            onChange={(e) =>
+                              onUpdate(epic, { startDate: e.target.value })
+                            }
+                            className="w-[98px] rounded border border-slate-100 px-1 py-0.5 text-[9px] text-slate-500"
+                          />
+                          <input
+                            aria-label={`${epic.title} due`}
+                            type="date"
+                            value={epic.dueDate?.slice(0, 10) || ""}
+                            onChange={(e) =>
+                              onUpdate(epic, { dueDate: e.target.value })
+                            }
+                            className="w-[98px] rounded border border-slate-100 px-1 py-0.5 text-[9px] text-slate-500"
+                          />
+                        </div>
+
+                        <div
+                          className="relative grid flex-1"
+                          style={{
+                            gridTemplateColumns: "repeat(42, minmax(22px, 1fr))",
+                          }}
+                        >
+                          {days.map((_, index) => (
+                            <div
+                              key={index}
+                              className="border-r border-slate-100"
+                            />
+                          ))}
+                          {today >= 0 && today < 42 && (
+                            <div
+                              className="pointer-events-none absolute bottom-0 top-0 z-[1] w-px bg-rose-400"
+                              style={{ left: `${((today + 0.5) / 42) * 100}%` }}
+                            />
+                          )}
+                          {visible && (
+                            <div
+                              title={`${epic.title}: ${doneCount}/${total} done (${pct}%)`}
+                              className="absolute top-[10px] z-[2] flex h-6 items-center overflow-hidden rounded-md border border-indigo-300 bg-indigo-100/90 shadow-2xs"
+                              style={{
+                                left: `${(left / 42) * 100}%`,
+                                width: `${(Math.max(1, right - left) / 42) * 100}%`,
+                              }}
+                            >
+                              <div
+                                className="h-full bg-emerald-500 transition-all"
+                                style={{ width: `${pct}%` }}
+                              />
+                              <span className="pointer-events-none absolute inset-x-1.5 truncate text-[10px] font-semibold text-slate-800">
+                                {epic.title} · {pct}%
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Child Tasks under Epic */}
+                      {!collapsed &&
+                        children.map((task) => (
+                          <GanttTaskRow
+                            key={task._id}
+                            task={task}
+                            indented
+                            days={days}
+                            today={today}
+                            offset={offset}
+                            onUpdate={onUpdate}
+                            onOpenDrawer={onOpenDrawer}
+                          />
+                        ))}
+                    </div>
+                  );
+                })}
+
+                {/* Standalone tasks */}
+                {standalone.map((task) => (
+                  <GanttTaskRow
+                    key={task._id}
+                    task={task}
+                    indented={false}
+                    days={days}
+                    today={today}
+                    offset={offset}
+                    onUpdate={onUpdate}
+                    onOpenDrawer={onOpenDrawer}
+                  />
+                ))}
+              </div>
+            );
+          })}
+
+          {!tasks.length && (
+            <div className="py-12 text-center text-xs text-slate-400">
+              No Epics or Tasks to display on the Gantt chart yet. Add work in
+              the List view to see it here.
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GanttTaskRow({
+  task,
+  indented,
+  days,
+  today,
+  offset,
+  onUpdate,
+  onOpenDrawer,
+}: {
+  task: EnrichedTask;
+  indented: boolean;
+  days: Date[];
+  today: number;
+  offset: (value?: string) => number;
+  onUpdate: (task: EnrichedTask, data: object) => void;
+  onOpenDrawer: (task: EnrichedTask) => void;
+}) {
+  const start = offset(task.startDate || task.dueDate);
+  const finish = Math.max(start, offset(task.dueDate || task.startDate));
+  const visible =
+    Boolean(task.startDate || task.dueDate) && finish >= 0 && start < 42;
+  const left = Math.max(0, start);
+  const right = Math.min(42, finish + 1);
+  const milestone = Boolean(task.dueDate && !task.startDate);
+
+  return (
+    <div className="flex h-10 border-b border-slate-100 last:border-0">
+      <div
+        className={`sticky left-0 z-[1] flex w-[420px] shrink-0 items-center gap-1.5 border-r border-slate-100 bg-white pr-3 ${
+          indented ? "pl-8" : "pl-3"
+        }`}
+      >
+        <span className="w-14 shrink-0 font-mono text-[9px] text-slate-400">
+          {task.code}
+        </span>
+        <button
+          type="button"
+          onClick={() => onOpenDrawer(task)}
+          title={task.title}
+          className="min-w-0 flex-1 truncate text-left text-[11px] font-medium text-slate-700 hover:text-indigo-600"
+        >
+          {task.title}
+        </button>
+        <input
+          aria-label={`${task.title} start date`}
+          type="date"
+          value={task.startDate?.slice(0, 10) || ""}
+          onChange={(e) => onUpdate(task, { startDate: e.target.value })}
+          className="w-[98px] rounded border border-slate-100 px-1 py-0.5 text-[9px] text-slate-500"
+        />
+        <input
+          aria-label={`${task.title} due date`}
+          type="date"
+          value={task.dueDate?.slice(0, 10) || ""}
+          onChange={(e) => onUpdate(task, { dueDate: e.target.value })}
+          className="w-[98px] rounded border border-slate-100 px-1 py-0.5 text-[9px] text-slate-500"
+        />
+      </div>
+
+      <div
+        className="relative grid flex-1"
+        style={{ gridTemplateColumns: "repeat(42, minmax(22px, 1fr))" }}
+      >
+        {days.map((_, index) => (
+          <div key={index} className="border-r border-slate-100" />
+        ))}
+        {today >= 0 && today < 42 && (
+          <div
+            className="pointer-events-none absolute bottom-0 top-0 z-[1] w-px bg-rose-400"
+            style={{ left: `${((today + 0.5) / 42) * 100}%` }}
+          />
+        )}
+        {visible &&
+          (milestone ? (
+            <span
+              title={`${task.title} milestone`}
+              className="absolute top-[11px] z-[2] text-[13px] leading-none text-indigo-600"
+              style={{
+                left: `${((left + 0.5) / 42) * 100}%`,
+                transform: "translateX(-50%)",
+              }}
+            >
+              ◆
+            </span>
+          ) : (
+            <div
+              title={`${task.title}: ${task.status}`}
+              className={`absolute top-[13px] z-[2] h-3.5 rounded-full ${
+                task.status === "Done"
+                  ? "bg-emerald-500"
+                  : task.status === "Blocked"
+                    ? "bg-rose-400"
+                    : "bg-indigo-500"
+              }`}
+              style={{
+                left: `${(left / 42) * 100}%`,
+                width: `${(Math.max(1, right - left) / 42) * 100}%`,
+              }}
+            />
+          ))}
+      </div>
+    </div>
+  );
+}

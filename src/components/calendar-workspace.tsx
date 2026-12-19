@@ -51,7 +51,11 @@ type DragPayload = {
   originDateKey: string;
 };
 
-export function CalendarWorkspace() {
+export function CalendarWorkspace({
+  initialProjectId = "",
+}: {
+  initialProjectId?: string;
+}) {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [projects, setProjects] = useState<CalendarProject[]>([]);
   const [leads, setLeads] = useState<CalendarLead[]>([]);
@@ -70,7 +74,7 @@ export function CalendarWorkspace() {
   const [search, setSearch] = useState("");
   const [moduleFilter, setModuleFilter] = useState<"" | CalendarModule>("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
-  const [projectFilter, setProjectFilter] = useState("");
+  const [projectFilter, setProjectFilter] = useState(initialProjectId);
   const [dealFilter, setDealFilter] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
